@@ -8,6 +8,8 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from whyslowpc.analyzer import friendly_name
+
 _WIN_PATH = re.compile(r"(?i)\b([a-z]:)[\\/][^\s,;]*")
 _UNIX_PATH = re.compile(r"(?<!\w)/(?:[^\s,;]+)")
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
@@ -47,14 +49,7 @@ def _app_name(value: Any) -> str:
         name = re.sub(r"\s*\([^()]*\)\s*$", "", name).strip()
     if not name or re.search(r"[^A-Za-z0-9 ._+-]", name):
         return ""
-    short = name[:60].strip()
-    try:
-        from whyslowpc.analyzer import friendly_name
-    except ImportError:
-        # #6 is reviewed before #2 merges. The sanitized full name still keeps
-        # unrelated apps distinct until the shared map is available.
-        return short
-    return friendly_name(short)
+    return friendly_name(name[:60].strip())
 
 
 def _low_disk_metrics(snapshot: dict, latest: dict) -> dict:

@@ -97,9 +97,12 @@ def _pending() -> None:
     raise typer.Exit(code=2)
 
 
-@app.command(help="Ask an optional AI provider for a diagnosis (coming later).")
-def ask() -> None:
-    _pending()
+@app.command(help="Ask your chosen AI provider to explain the findings.")
+def ask(dry_run: bool = typer.Option(False, "--dry-run",
+                                     help="Show exactly what would be sent, and send nothing.")) -> None:
+    from whyslowpc.ai.commands import run_ask
+
+    run_ask(dry_run=dry_run)
 
 
 @app.command(help="Save a shareable report (coming later).")
@@ -112,9 +115,24 @@ def history() -> None:
     _pending()
 
 
-@app.command(name="config", help="View or change settings (coming later).")
-def config_command() -> None:
-    _pending()
+@app.command(name="config", help="View or change settings. Shows them when given no options.")
+def config_command(
+    provider: str | None = typer.Option(None, "--provider",
+                                           help="claude, openai, ollama, or none."),
+    model: str | None = typer.Option(None, "--model", help="Model name for that provider."),
+    daily_cap: int | None = typer.Option(None, "--daily-cap",
+                                            help="Most AI calls to allow per day."),
+    set_key: bool = typer.Option(False, "--set-key",
+                                 help="Type an API key to store in your OS keychain."),
+) -> None:
+    from whyslowpc.ai.base import ProviderUnavailable
+    from whyslowpc.ai.commands import run_config
+
+    try:
+        run_config(provider=provider, model=model, daily_cap=daily_cap, set_key=set_key)
+    except (ValueError, ProviderUnavailable) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
 
 
 @service_app.callback(invoke_without_command=True)

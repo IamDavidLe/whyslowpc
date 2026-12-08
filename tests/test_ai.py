@@ -87,24 +87,21 @@ def test_multiword_app_names_use_the_shared_map_without_collisions(monkeypatch) 
     assert all(app["cpu_pct"] == 10.0 for app in apps)
 
 
-def test_multiword_names_stay_distinct_before_analyzer_merges(monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", None)
+def test_multiword_names_stay_distinct_through_the_shared_map() -> None:
+    """Chrome and Drive share a first word; they must not be summed as one app."""
     snapshot = private_snapshot()
     snapshot["samples"][0]["procs"] = [
         {"name": name, "cpu_pct": 10.0, "ram_gb": 1.0, "net_bps": 0.0}
         for name in ("Google Chrome", "Google Drive")
     ]
-    assert {app["name"] for app in compact_summary(snapshot, [])["top_apps"]} == {"Google Chrome", "Google Drive"}
+    apps = {app["name"]: app for app in compact_summary(snapshot, [])["top_apps"]}
+    assert set(apps) == {"Chrome", "Google Drive"}
+    assert apps["Chrome"]["ram_gb"] == 1.0
+    assert apps["Google Drive"]["ram_gb"] == 1.0
 
 
-def test_parenthesised_helper_names_are_grouped_instead_of_dropped(monkeypatch) -> None:
-    names = {
-        "Google Chrome Helper": "Chrome",
-        "Codex": "Codex",
-        "Claude Helper": "Claude Helper",
-        "GitHub Desktop Helper": "GitHub Desktop Helper",
-    }
-    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", types.SimpleNamespace(friendly_name=lambda name: names.get(name, name)))
+def test_parenthesised_helper_names_are_grouped_instead_of_dropped() -> None:
+    """Real macOS helper labels, which carry Chrome's actual footprint."""
     snapshot = private_snapshot()
     real_names = [
         "Google Chrome Helper (Aperitif Renderer)",
@@ -122,16 +119,17 @@ def test_parenthesised_helper_names_are_grouped_instead_of_dropped(monkeypatch) 
     assert apps["Chrome"]["ram_gb"] == 2.0
 
 
-def test_path_flags_are_removed_before_basename_extraction(monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", types.SimpleNamespace(friendly_name=lambda name: name))
+def test_path_flags_are_removed_before_basename_extraction() -> None:
+    """A flag value must never become the apparent app name."""
     snapshot = private_snapshot()
     snapshot["samples"][0]["procs"] = [
         {"name": "/usr/bin/chrome.exe --user-data-dir=/Users/bob/Work Profile", "cpu_pct": 10.0, "ram_gb": 1.0, "net_bps": 0.0}
     ]
     apps = compact_summary(snapshot, [])["top_apps"]
-    assert apps[0]["name"] == "chrome.exe"
-    assert "bob" not in json.dumps(apps)
-    assert "Work Profile" not in json.dumps(apps)
+    assert apps[0]["name"] == "Chrome"
+    serialized = json.dumps(apps)
+    for leak in ("bob", "Work Profile", "/usr/bin", "user-data-dir"):
+        assert leak not in serialized
 
 
 def test_low_disk_finding_keeps_numbers_without_mount_path() -> None:

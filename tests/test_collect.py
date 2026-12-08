@@ -128,10 +128,39 @@ def test_cli_surface() -> None:
     help_text = runner.invoke(app, ["--help"]).stdout
     for command in ("scan", "top", "ask", "report", "history", "service", "config"):
         assert command in help_text
-    for command in ("ask", "report", "history", "config", "service"):
+    # `ask` and `config` are wired in #6; the rest still belong to later issues.
+    for command in ("report", "history", "service"):
         result = runner.invoke(app, [command])
         assert result.exit_code == 2
         assert "Not implemented yet." in result.stdout
+
+
+def test_ask_command_is_wired_to_the_ai_handler(monkeypatch) -> None:
+    import whyslowpc.ai.commands as ai_commands
+
+    calls: list[bool] = []
+    monkeypatch.setattr(ai_commands, "run_ask", lambda *, dry_run: calls.append(dry_run))
+    assert CliRunner().invoke(app, ["ask"]).exit_code == 0
+    assert CliRunner().invoke(app, ["ask", "--dry-run"]).exit_code == 0
+    assert calls == [False, True]
+
+
+def test_config_command_is_wired_and_reports_bad_input(monkeypatch) -> None:
+    import whyslowpc.ai.commands as ai_commands
+
+    seen: list[dict] = []
+    monkeypatch.setattr(ai_commands, "run_config", lambda **kwargs: seen.append(kwargs))
+    result = CliRunner().invoke(app, ["config", "--provider", "ollama", "--daily-cap", "5"])
+    assert result.exit_code == 0
+    assert seen == [{"provider": "ollama", "model": None, "daily_cap": 5, "set_key": False}]
+
+    def reject(**kwargs: object) -> None:
+        raise ValueError("Provider must be claude, openai, ollama, or none.")
+
+    monkeypatch.setattr(ai_commands, "run_config", reject)
+    bad = CliRunner().invoke(app, ["config", "--provider", "nope"])
+    assert bad.exit_code == 2
+    assert "Provider must be" in bad.stderr
 
 
 def test_config_round_trip(tmp_path: Path) -> None:
