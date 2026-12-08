@@ -47,6 +47,7 @@ Python 3.10 or newer. Windows 10/11, macOS 12+, and Ubuntu 22.04+ are tested on 
 | `whyslowpc report` | Save a shareable report (`--format html`, `markdown`, or `json`) |
 | `whyslowpc config` | Choose an AI provider, model, and daily call cap |
 | `whyslowpc --json` | The documented machine-readable payload, for scripts |
+| `whyslowpc-mcp` | Serve the read-only tools to an AI assistant (see below) |
 
 `history` and `service install` are in progress.
 
@@ -111,6 +112,21 @@ A diagnosis is a few thousand tokens. There is a daily cap (20 calls by default,
 `--daily-cap` to change it), answers are cached while nothing has changed, and the estimated cost
 is shown before each call.
 </details>
+
+## Or let your own assistant do it
+
+Instead of giving whyslowpc an API key, you can let Claude Desktop, Claude Code or Codex call
+whyslowpc with the subscription you already have:
+
+```bash
+pip install "whyslowpc[mcp]"
+```
+
+Then point your assistant at the `whyslowpc-mcp` command and ask it "why is my PC slow?". It gets
+three **read-only** tools — `get_snapshot`, `get_findings`, `get_history` — and no tool that can
+change anything. Setup for each assistant is in [docs/mcp.md](docs/mcp.md).
+
+The same privacy filter applies: an assistant is a third party just as an API is.
 
 ## The AI never speaks alone
 
