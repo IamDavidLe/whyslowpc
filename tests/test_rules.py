@@ -86,6 +86,15 @@ def test_thermal_branches() -> None:
     assert analyze(snapshot("thermal_unknown_busy_battery")) == []
 
 
+def test_thermal_rule_stays_silent_when_clock_and_temperature_are_unknown() -> None:
+    macos_like = snapshot("thermal_unknown_busy_ac")
+    for sample in macos_like["samples"]:
+        sample["temp_c"] = None
+        sample["cpu_mhz"] = None
+        sample["cpu_mhz_base"] = None
+    assert all(finding.cause != "thermal_throttling" for finding in analyze(macos_like))
+
+
 def test_disk_free_gb_is_optional() -> None:
     system = snapshot("low_system_disk_space")
     system["samples"][-1].pop("disk_free_gb")
