@@ -146,7 +146,7 @@ class Sampler:
                                         module.temperature_c)
 
         try:
-            processes = psutil.process_iter(attrs=["pid", "name", "cpu_percent", "memory_info"],
+            processes = psutil.process_iter(attrs=["pid", "cpu_percent", "memory_info"],
                                             ad_value=None)
             selected: dict[int, Any] = {}
             for process in processes:
@@ -155,7 +155,7 @@ class Sampler:
                     pid = int(info["pid"])
                     mem = info.get("memory_info")
                     result["procs"].append({
-                        "pid": pid, "name": str(info.get("name") or "unknown"),
+                        "pid": pid, "name": "unknown",
                         "cpu_pct": float(info.get("cpu_percent") or 0.0),
                         "ram_gb": round(getattr(mem, "rss", 0) / GIB, 3),
                         "io_write_bps": 0.0, "net_bps": None,
@@ -166,6 +166,10 @@ class Sampler:
             result["procs"].sort(key=lambda proc: (proc["cpu_pct"], proc["ram_gb"]), reverse=True)
             result["procs"] = result["procs"][:15]
             seen_io: dict[int, int] = {}
+            for entry in result["procs"]:
+                pid = entry["pid"]
+                entry["name"] = _try(errors, f"process_name:{pid}", "unknown",
+                                      lambda process=selected[pid]: process.name())
             if not hasattr(psutil.Process, "io_counters"):
                 errors.append({"probe": "process_io", "reason": "unavailable on this platform"})
             else:

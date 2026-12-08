@@ -17,8 +17,9 @@ dependencies = [
 [project.optional-dependencies]
 claude = ["anthropic"]
 openai = ["openai"]
+ollama = ["httpx"]
 mcp = ["mcp"]
-all = ["anthropic", "openai", "mcp"]
+all = ["anthropic", "openai", "mcp", "httpx"]
 dev = ["pytest", "ruff", "mypy"]
 
 [project.scripts]

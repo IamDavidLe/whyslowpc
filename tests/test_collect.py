@@ -59,8 +59,8 @@ def test_sample_fields_and_single_process_iter(monkeypatch) -> None:
 
     def process_iter(**kwargs):
         calls.append(kwargs)
-        return [NS(info={"pid": 12, "name": "example", "cpu_percent": 20,
-                         "memory_info": NS(rss=2 ** 30), "io_counters": NS(write_bytes=100)})]
+        return [NS(info={"pid": 12, "cpu_percent": 20,
+                         "memory_info": NS(rss=2 ** 30)}, name=lambda: "example")]
 
     monkeypatch.setattr(module.psutil, "process_iter", process_iter)
     sampler = Sampler()
