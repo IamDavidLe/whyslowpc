@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from whyslowpc.cli import app
 from whyslowpc.collector import Sampler, collect
-from whyslowpc.config import Settings, load, save
+from whyslowpc.config import Settings, _toml_scalar, load, save
 
 
 def test_snapshot_contract() -> None:
@@ -130,5 +130,29 @@ def test_cli_surface() -> None:
 
 def test_config_round_trip(tmp_path: Path) -> None:
     path = tmp_path / "settings.toml"
-    save(Settings(ai_provider="claude", daily_ai_call_cap=4), path)
-    assert load(path).daily_ai_call_cap == 4
+    save(Settings(ai_provider="claude", model=r"C:\models\local", daily_ai_call_cap=4), path)
+    settings = load(path)
+    assert settings.daily_ai_call_cap == 4
+    assert settings.model == r"C:\models\local"
+    assert _toml_scalar(True) == "true"
+
+
+def test_bad_config_is_ignored(tmp_path: Path, capsys) -> None:
+    path = tmp_path / "settings.toml"
+    path.write_text("daily_ai_call_cap =", encoding="utf-8")
+    assert load(path) == Settings()
+    assert "Ignoring config file" in capsys.readouterr().err
+    path.write_bytes(b"\xff")
+    assert load(path) == Settings()
+    assert "Ignoring config file" in capsys.readouterr().err
+    assert load(tmp_path) == Settings()
+    assert "IsADirectoryError" in capsys.readouterr().err
+
+
+def test_invalid_setting_types_use_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "settings.toml"
+    path.write_text('daily_ai_call_cap = "lots"\nwarning_level = true\ncritical_level = 120\n'
+                    'model = 42\n', encoding="utf-8")
+    assert load(path) == Settings()
+    path.write_text('daily_ai_call_cap = "12"\n', encoding="utf-8")
+    assert load(path).daily_ai_call_cap == 12
