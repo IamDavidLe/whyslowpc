@@ -74,6 +74,53 @@ def test_redaction_drops_text_with_spaced_paths() -> None:
     assert "secret.txt" not in text
 
 
+def test_multiword_app_names_use_the_shared_map_without_collisions(monkeypatch) -> None:
+    names = {"Google Chrome": "Chrome", "Microsoft Edge": "Edge", "Code Helper": "VS Code"}
+    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", types.SimpleNamespace(friendly_name=lambda name: names.get(name, name)))
+    snapshot = private_snapshot()
+    snapshot["samples"][0]["procs"] = [
+        {"name": name, "cpu_pct": 10.0, "ram_gb": 1.0, "net_bps": 0.0}
+        for name in ("Google Chrome", "Google Drive", "Microsoft Edge", "Code Helper")
+    ]
+    apps = compact_summary(snapshot, [])["top_apps"]
+    assert {app["name"] for app in apps} == {"Chrome", "Google Drive", "Edge", "VS Code"}
+    assert all(app["cpu_pct"] == 10.0 for app in apps)
+
+
+def test_multiword_names_stay_distinct_before_analyzer_merges(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", None)
+    snapshot = private_snapshot()
+    snapshot["samples"][0]["procs"] = [
+        {"name": name, "cpu_pct": 10.0, "ram_gb": 1.0, "net_bps": 0.0}
+        for name in ("Google Chrome", "Google Drive")
+    ]
+    assert {app["name"] for app in compact_summary(snapshot, [])["top_apps"]} == {"Google Chrome", "Google Drive"}
+
+
+def test_low_disk_finding_keeps_numbers_without_mount_path() -> None:
+    snapshot = ai_fixture()
+    snapshot["system_mount"] = "/"
+    snapshot["samples"][-1]["disk_free_pct"] = {"/": 60.0, "/Volumes/Backup": 4.0}
+    snapshot["samples"][-1]["disk_free_gb"] = {"/": 120.0, "/Volumes/Backup": 4.0}
+    finding = {"cause": "low_disk_space", "severity": "warning", "evidence": "/Volumes/Backup has 4.0 GB free", "suggested_fix": "Move files from /Volumes/Backup"}
+    summary = compact_summary(snapshot, [finding])
+    safe = summary["findings"][0]
+    assert (safe["free_gb"], safe["free_pct"], safe["is_system_drive"]) == (4.0, 4.0, False)
+    text = build_prompt(snapshot, [finding])
+    assert "/Volumes/Backup" not in text
+    assert "free_gb" in text and "free_pct" in text
+
+
+def test_low_system_disk_finding_marks_system_without_path() -> None:
+    snapshot = ai_fixture()
+    snapshot["system_mount"] = "/"
+    snapshot["samples"][-1]["disk_free_pct"] = {"/": 4.0}
+    snapshot["samples"][-1]["disk_free_gb"] = {"/": 4.0}
+    finding = {"cause": "low_disk_space", "severity": "critical", "evidence": "/ has 4.0 GB free", "suggested_fix": "Move personal files"}
+    safe = compact_summary(snapshot, [finding])["findings"][0]
+    assert (safe["free_gb"], safe["free_pct"], safe["is_system_drive"]) == (4.0, 4.0, True)
+
+
 def test_dry_run_shows_exact_safe_prompt_without_provider_call(monkeypatch) -> None:
     from whyslowpc.ai import commands
 
@@ -89,7 +136,7 @@ def test_dry_run_shows_exact_safe_prompt_without_provider_call(monkeypatch) -> N
     assert "hunter2" not in rendered
 
 
-def fake_anthropic(monkeypatch, *, stop_reason="end_turn", error=None):
+def fake_anthropic(monkeypatch, *, stop_reason="end_turn", error=None, text="## Diagnosis\nA safe fix."):
     calls = {"client": [], "count": [], "create": []}
 
     class AnthropicError(Exception):
@@ -120,7 +167,7 @@ def fake_anthropic(monkeypatch, *, stop_reason="end_turn", error=None):
                 raise APIConnectionError()
             if error:
                 raise error
-            return types.SimpleNamespace(stop_reason=stop_reason, content=[types.SimpleNamespace(type="text", text="## Diagnosis\nA safe fix.")])
+            return types.SimpleNamespace(stop_reason=stop_reason, content=[types.SimpleNamespace(type="text", text=text)])
 
     class Anthropic:
         def __init__(self, **kwargs):
@@ -164,6 +211,19 @@ def test_claude_refusal_and_network_error_fall_back(monkeypatch) -> None:
     # Use the SDK's typed connection error, not generic exception handling.
     fake_anthropic(monkeypatch, error="connection")
     with pytest.raises(ProviderUnavailable, match="unreachable"):
+        ClaudeProvider("claude-opus-5-5").diagnose({}, [])
+
+
+def test_claude_keeps_partial_text_when_output_limit_is_hit(monkeypatch) -> None:
+    from whyslowpc.ai import claude
+
+    fake_anthropic(monkeypatch, stop_reason="max_tokens")
+    monkeypatch.setattr(claude, "api_key", lambda name: None)
+    answer = ClaudeProvider("claude-opus-5-5").diagnose({}, [])
+    assert answer.startswith("## Diagnosis")
+    assert "cut short" in answer
+    fake_anthropic(monkeypatch, stop_reason="max_tokens", text="")
+    with pytest.raises(ProviderUnavailable, match="no diagnosis"):
         ClaudeProvider("claude-opus-5-5").diagnose({}, [])
 
 

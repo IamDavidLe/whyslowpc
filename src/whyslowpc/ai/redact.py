@@ -34,22 +34,40 @@ def _app_name(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     # The collector's `name` field should already be an executable name. Treat
-    # an unexpected path or command line as hostile and retain only its basename.
+    # an unexpected path or flag-style command line as hostile. Spaces are
+    # valid in names such as Google Chrome, Google Drive, and Microsoft Edge.
     name = value.replace("\\", "/").rsplit("/", 1)[-1]
-    match = re.match(r"[A-Za-z0-9._+-]+(?:\.exe|\.app)?", name, re.IGNORECASE)
-    if not match:
+    name = re.split(r"\s+--?[A-Za-z]", name, maxsplit=1)[0].strip()
+    executable = re.match(r"^(.+?\.(?:exe|app))(?:\s|$)", name, re.IGNORECASE)
+    if executable:
+        name = executable.group(1)
+    if not name or re.search(r"[^A-Za-z0-9 ._+-]", name):
         return ""
-    short = match.group(0)[:60]
-    lower = short.lower()
-    if lower.startswith(("chrome", "google.chrome")):
-        return "Chrome"
-    if lower.startswith(("msedge", "microsoft.edge")):
-        return "Edge"
-    if lower.startswith(("code.exe", "code.helper")):
-        return "VS Code"
-    if lower == "msmpeng.exe":
-        return "Microsoft Defender antivirus"
-    return short
+    short = name[:60].strip()
+    try:
+        from whyslowpc.analyzer import friendly_name
+    except ImportError:
+        # #6 is reviewed before #2 merges. The sanitized full name still keeps
+        # unrelated apps distinct until the shared map is available.
+        return short
+    return friendly_name(short)
+
+
+def _low_disk_metrics(snapshot: dict, latest: dict) -> dict:
+    """Copy the chosen drive's numbers without sending its mount path."""
+    percentages = latest.get("disk_free_pct")
+    if not isinstance(percentages, dict):
+        return {}
+    low = [(mount, pct) for mount, raw in percentages.items() if isinstance(mount, str) and (pct := _number(raw)) is not None and pct < 10]
+    if not low:
+        return {}
+    system_mount = snapshot.get("system_mount")
+    chosen = next(((mount, pct) for mount, pct in low if mount == system_mount), None)
+    mount, pct = chosen if chosen is not None else min(low, key=lambda item: item[1])
+    free_gb = latest.get("disk_free_gb")
+    gb = _number(free_gb.get(mount)) if isinstance(free_gb, dict) else None
+    is_system = mount == system_mount if isinstance(system_mount, str) else None
+    return {"free_gb": gb, "free_pct": pct, "is_system_drive": is_system}
 
 
 def _samples(snapshot: dict) -> list[dict]:
@@ -89,12 +107,15 @@ def compact_summary(snapshot: dict, findings: list[dict]) -> dict:
     for finding in findings[:9]:
         if not isinstance(finding, dict):
             continue
-        safe_findings.append({
+        safe_finding = {
             "cause": _clean_text(finding.get("cause"), 40),
             "severity": finding.get("severity") if finding.get("severity") in ("info", "warning", "critical") else "info",
             "evidence": _clean_text(finding.get("evidence")),
             "suggested_fix": _clean_text(finding.get("suggested_fix")),
-        })
+        }
+        if safe_finding["cause"] == "low_disk_space":
+            safe_finding.update(_low_disk_metrics(snapshot, latest))
+        safe_findings.append(safe_finding)
     summary: dict[str, Any] = {
         "os": _clean_text(snapshot.get("os"), 60),
         "cpu": {"model": _clean_text(snapshot.get("cpu_model"), 60), "cores": _number(snapshot.get("cpu_cores")), "avg_pct": _average(samples, "cpu_pct")},
