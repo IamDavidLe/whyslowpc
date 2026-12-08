@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from whyslowpc.analyzer import friendly_name
 from whyslowpc.analyzer.rules import analyze, healthy_message
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -42,6 +43,13 @@ def test_healthy_snapshot_has_no_findings() -> None:
     healthy = snapshot("healthy")
     assert analyze(healthy) == []
     assert healthy_message(healthy) == "Your PC looks healthy. CPU 12%, RAM 58%, disk 9% busy."
+
+
+def test_shared_friendly_names_keep_distinct_apps_distinct() -> None:
+    assert friendly_name("Google Chrome") == "Chrome"
+    assert friendly_name("Microsoft Edge") == "Edge"
+    assert friendly_name("Code Helper") == "VS Code"
+    assert friendly_name("Google Drive") == "Google Drive"
 
 
 def test_unknown_and_short_samples_stay_silent() -> None:
