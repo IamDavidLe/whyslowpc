@@ -120,7 +120,11 @@ def test_cli_version_and_json(monkeypatch) -> None:
     assert runner.invoke(app, ["--version"]).stdout.strip() == "0.1.0"
     result = runner.invoke(app, ["--json"])
     assert result.exit_code == 0
-    assert json.loads(result.stdout)["samples"][0]["cpu_pct"] == 3
+    data = json.loads(result.stdout)
+    # --json is the documented payload, not the raw snapshot.
+    assert data["payload_version"] == 1
+    assert data["snapshot"]["samples"][0]["cpu_pct"] == 3
+    assert "findings" in data and "healthy" in data
 
 
 def test_cli_surface() -> None:
@@ -128,8 +132,8 @@ def test_cli_surface() -> None:
     help_text = runner.invoke(app, ["--help"]).stdout
     for command in ("scan", "top", "ask", "report", "history", "service", "config"):
         assert command in help_text
-    # `ask` and `config` are wired in #6; the rest still belong to later issues.
-    for command in ("report", "history", "service"):
+    # `ask`, `config` and `report` are wired; the rest belong to later issues.
+    for command in ("history", "service"):
         result = runner.invoke(app, [command])
         assert result.exit_code == 2
         assert "Not implemented yet." in result.stdout

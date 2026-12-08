@@ -1,6 +1,6 @@
 """Public command surface for the small system monitor."""
 
-import json
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -23,9 +23,30 @@ def _collect_scan_snapshot() -> dict:
     return collect(duration_s=30.0, interval_s=5.0)
 
 
+def _debug(ctx: typer.Context) -> bool:
+    return bool((ctx.obj or {}).get("debug", False))
+
+
+def _ai_diagnosis(console: Console, snapshot: dict, findings: list) -> str | None:
+    """Best-effort AI text for a report; a failure is reported, never fatal."""
+    from dataclasses import asdict
+
+    from whyslowpc.ai.base import ProviderUnavailable
+    from whyslowpc.ai.commands import diagnose_for_report
+
+    try:
+        return diagnose_for_report(snapshot, [asdict(finding) for finding in findings], console.print)
+    except ProviderUnavailable as exc:
+        console.print(f"{exc} The report will contain the local findings only.")
+        return None
+
+
 def _scan(as_json: bool) -> None:
     if as_json:
-        typer.echo(json.dumps(_collect_scan_snapshot()))
+        from whyslowpc import report as report_module
+
+        snapshot = _collect_scan_snapshot()
+        typer.echo(report_module.to_json(snapshot, analyze(snapshot)))
         return
     console = Console()
     with console.status("Checking your PC for 30 seconds…"):
@@ -43,8 +64,9 @@ def _scan(as_json: bool) -> None:
 @app.callback()
 def main(ctx: typer.Context,
          json_output: bool = typer.Option(False, "--json", help="Debug: print the raw snapshot as JSON."),
+         debug: bool = typer.Option(False, "--debug", help="Show full errors instead of one line."),
          version: bool = typer.Option(False, "--version", help="Show the version and exit.")) -> None:
-    ctx.obj = {"json": json_output}
+    ctx.obj = {"json": json_output, "debug": debug}
     if version:
         typer.echo(__version__)
         raise typer.Exit()
@@ -105,9 +127,55 @@ def ask(dry_run: bool = typer.Option(False, "--dry-run",
     run_ask(dry_run=dry_run)
 
 
-@app.command(help="Save a shareable report (coming later).")
-def report() -> None:
-    _pending()
+@app.command(help="Save a shareable report of this PC's findings.")
+def report(
+    ctx: typer.Context,
+    output: str | None = typer.Option(None, "--output", "-o",
+                                      help="Where to save it. Defaults to the current folder."),
+    report_format: str = typer.Option("html", "--format",
+                                      help="html, markdown, or json."),
+    with_ai: bool = typer.Option(False, "--ai",
+                                 help="Include an AI explanation, if a provider is configured."),
+) -> None:
+    from whyslowpc import report as report_module
+
+    formats = {"html": ".html", "markdown": ".md", "md": ".md", "json": ".json"}
+    suffix = formats.get(report_format.strip().lower())
+    if suffix is None:
+        typer.echo("Format must be html, markdown, or json.", err=True)
+        raise typer.Exit(code=2)
+    # An explicit --format wins; otherwise the filename decides, so that
+    # `report -o notes.md` does not quietly write HTML into a .md file.
+    source = ctx.get_parameter_source("report_format")
+    if (source is None or source.name == "DEFAULT") and output:
+        from_name = Path(output).suffix.lower()
+        if from_name in set(formats.values()):
+            suffix = from_name
+
+    console = Console()
+    with console.status("Checking your PC for 30 seconds…"):
+        snapshot = _collect_scan_snapshot()
+    findings = analyze(snapshot)
+
+    ai_text: str | None = None
+    if with_ai:
+        ai_text = _ai_diagnosis(console, snapshot, findings)
+
+    builder = {".html": report_module.to_html, ".md": report_module.to_markdown,
+               ".json": report_module.to_json}[suffix]
+    text = builder(snapshot, findings, ai_text)
+
+    target = Path(output) if output else Path.cwd() / f"whyslowpc-report{suffix}"
+    if target.is_dir():
+        target = target / f"whyslowpc-report{suffix}"
+    try:
+        target.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        typer.echo(f"Could not save the report to {target}: {exc.strerror or exc}", err=True)
+        if _debug(ctx):
+            raise
+        raise typer.Exit(code=1) from exc
+    console.print(f"Saved {target}")
 
 
 @app.command(help="Show recent slowdown history (coming later).")

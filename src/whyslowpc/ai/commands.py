@@ -78,6 +78,28 @@ def run_ask(*, dry_run: bool = False, console: Console | None = None) -> None:
     _show_rules(console, snapshot, findings)
 
 
+def diagnose_for_report(snapshot: dict, findings: list[dict], notify: Callable[[str], None]) -> str | None:
+    """AI text for a saved report, or None when no provider is configured.
+
+    Raises ProviderUnavailable so the caller can say so and still save the
+    report with its local findings.
+    """
+    from whyslowpc.config import load
+
+    settings = load()
+    if settings.ai_provider == "none":
+        notify("AI is off. Choose a provider with whyslowpc config; saving local findings only.")
+        return None
+    provider_class = PROVIDERS.get(settings.ai_provider)
+    if provider_class is None:
+        raise ProviderUnavailable(f"Unknown AI provider {settings.ai_provider!r} in config.")
+    model = settings.model or DEFAULT_MODELS[settings.ai_provider]
+    answer, _cached = diagnose_once(
+        provider_class(model), model, snapshot, findings, settings.daily_ai_call_cap, notify
+    )
+    return answer
+
+
 def run_config(
     *, provider: str | None = None, model: str | None = None, daily_cap: int | None = None,
     set_key: bool = False, console: Console | None = None,
