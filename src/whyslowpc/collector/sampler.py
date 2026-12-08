@@ -144,32 +144,41 @@ class Sampler:
                                         module.temperature_c)
 
         try:
-            processes = psutil.process_iter(attrs=["pid", "name", "cpu_percent", "memory_info", "io_counters"],
+            processes = psutil.process_iter(attrs=["pid", "name", "cpu_percent", "memory_info"],
                                             ad_value=None)
-            seen_io: dict[int, int] = {}
+            selected: dict[int, Any] = {}
             for process in processes:
                 try:
                     info = process.info
                     pid = int(info["pid"])
-                    io = info.get("io_counters")
-                    write_bytes = getattr(io, "write_bytes", None)
-                    if write_bytes is not None:
-                        seen_io[pid] = write_bytes
-                    previous_bytes = self._previous_proc_io.get(pid)
-                    write_bps = (max(0, write_bytes - previous_bytes) / elapsed
-                                 if elapsed and write_bytes is not None and previous_bytes is not None else 0.0)
                     mem = info.get("memory_info")
                     result["procs"].append({
                         "pid": pid, "name": str(info.get("name") or "unknown"),
                         "cpu_pct": float(info.get("cpu_percent") or 0.0),
                         "ram_gb": round(getattr(mem, "rss", 0) / GIB, 3),
-                        "io_write_bps": write_bps, "net_bps": None,
+                        "io_write_bps": 0.0, "net_bps": None,
                     })
+                    selected[pid] = process
                 except (psutil.Error, OSError, KeyError, TypeError, ValueError) as exc:
                     _error(errors, "process", exc)
-            self._previous_proc_io = seen_io
             result["procs"].sort(key=lambda proc: (proc["cpu_pct"], proc["ram_gb"]), reverse=True)
             result["procs"] = result["procs"][:15]
+            seen_io: dict[int, int] = {}
+            if not hasattr(psutil.Process, "io_counters"):
+                errors.append({"probe": "process_io", "reason": "unavailable on this platform"})
+            else:
+                for entry in result["procs"]:
+                    pid = entry["pid"]
+                    io = _try(errors, f"process_io:{pid}", None,
+                              lambda process=selected[pid]: process.io_counters())
+                    write_bytes = getattr(io, "write_bytes", None)
+                    if write_bytes is None:
+                        continue
+                    seen_io[pid] = write_bytes
+                    previous = self._previous_proc_io.get(pid)
+                    if elapsed and previous is not None:
+                        entry["io_write_bps"] = max(0.0, (write_bytes - previous) / elapsed)
+            self._previous_proc_io = seen_io
         except Exception as exc:  # noqa: BLE001 - iterator may fail on protected processes
             _error(errors, "processes", exc)
         self.samples.append(result)
