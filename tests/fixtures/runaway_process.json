@@ -1,0 +1,1046 @@
+{
+  "os": "Windows 11",
+  "cpu_model": "Example CPU",
+  "cpu_cores": 4,
+  "ram_gb": 16.0,
+  "uptime_days": 2.0,
+  "power_mode": "ac",
+  "net_link_mbps": null,
+  "samples": [
+    {
+      "t": "2026-12-08T12:00:05+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:10+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:15+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:20+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:25+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:30+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:35+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:40+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:45+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:50+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:00:55+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:00+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:05+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:10+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:15+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:20+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:25+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:30+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:35+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:40+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:45+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:50+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:01:55+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    },
+    {
+      "t": "2026-12-08T12:02:00+00:00",
+      "cpu_pct": 12.0,
+      "per_core": [
+        12.0,
+        12.0,
+        12.0,
+        12.0
+      ],
+      "ram_pct": 58.0,
+      "ram_used_gb": 9.3,
+      "swap_used_gb": 0.5,
+      "disk_busy_pct": 9.0,
+      "disk_free_pct": {
+        "/": 45.0
+      },
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": 55.0,
+      "cpu_mhz": 2800.0,
+      "cpu_mhz_base": 2800.0,
+      "procs": [
+        {
+          "pid": 1,
+          "name": "chrome.exe",
+          "cpu_pct": 55.0,
+          "ram_gb": 0.5,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        },
+        {
+          "pid": 2,
+          "name": "Chrome Helper",
+          "cpu_pct": 35.0,
+          "ram_gb": 0.4,
+          "io_write_bps": 0.0,
+          "net_bps": 0.0
+        }
+      ],
+      "disk_free_gb": {
+        "/": 45.0
+      }
+    }
+  ],
+  "startup_items": [],
+  "errors": [],
+  "system_mount": null
+}

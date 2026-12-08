@@ -3,23 +3,41 @@
 import json
 
 import typer
+from rich.console import Console
+from rich.markup import escape
 
 from whyslowpc import __version__
+from whyslowpc.analyzer import analyze, healthy_message
 
 app = typer.Typer(help="See a read-only snapshot of your computer's resource use.",
                   invoke_without_command=True, no_args_is_help=False)
 service_app = typer.Typer(help="Manage the background watcher (coming later).")
 app.add_typer(service_app, name="service")
+SEVERITY_STYLE = {"critical": "bold red", "warning": "yellow", "info": "cyan"}
+
+
+def _collect_scan_snapshot() -> dict:
+    """Keep the collector boundary in one place for live scan integration."""
+    from whyslowpc.collector import collect
+
+    return collect(duration_s=30.0, interval_s=5.0)
 
 
 def _scan(as_json: bool) -> None:
-    from whyslowpc.collector import collect
-
-    snapshot = collect()
     if as_json:
-        typer.echo(json.dumps(snapshot))
+        typer.echo(json.dumps(_collect_scan_snapshot()))
         return
-    typer.echo(json.dumps(snapshot, indent=2))
+    console = Console()
+    with console.status("Checking your PC for 30 seconds…"):
+        snapshot = _collect_scan_snapshot()
+    findings = analyze(snapshot)
+    if not findings:
+        console.print(healthy_message(snapshot))
+        return
+    for finding in findings:
+        style = SEVERITY_STYLE[finding.severity]
+        console.print(f"[{style}]{finding.severity.upper()}[/] {escape(finding.evidence)}")
+        console.print(f"  Try: {escape(finding.suggested_fix)}")
 
 
 @app.callback()
@@ -34,14 +52,13 @@ def main(ctx: typer.Context,
         _scan(json_output)
 
 
-@app.command(help="Collect one system snapshot.")
+@app.command(help="Check this PC for 30 seconds and explain what may be slowing it down.")
 def scan(ctx: typer.Context) -> None:
-    _scan(ctx.obj["json"])
+    _scan(bool((ctx.obj or {}).get("json", False)))
 
 
 @app.command(help="Show the top resource-using processes live.")
 def top(once: bool = typer.Option(False, "--once", help="Render one sample and exit.")) -> None:
-    from rich.console import Console
     from rich.live import Live
     from rich.table import Table
 
@@ -114,3 +131,7 @@ def install() -> None:
 @service_app.command(help="Stop starting the watcher at login (coming later).")
 def uninstall() -> None:
     _pending()
+
+
+if __name__ == "__main__":
+    app()
