@@ -146,7 +146,7 @@ def test_bad_config_is_ignored(tmp_path: Path, capsys) -> None:
     assert load(path) == Settings()
     assert "Ignoring config file" in capsys.readouterr().err
     assert load(tmp_path) == Settings()
-    assert "IsADirectoryError" in capsys.readouterr().err
+    assert "Ignoring config file" in capsys.readouterr().err
 
 
 def test_invalid_setting_types_use_defaults(tmp_path: Path) -> None:
