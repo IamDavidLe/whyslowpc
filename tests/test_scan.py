@@ -19,6 +19,14 @@ def test_scan_reports_healthy_snapshot(monkeypatch) -> None:
     assert "Your PC looks healthy. CPU 12%, RAM 58%, disk 9% busy." in result.output
 
 
+def test_bare_command_uses_plain_english_scan(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "_collect_scan_snapshot", lambda: _fixture("healthy"))
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 0
+    assert "Your PC looks healthy." in result.output
+    assert '"samples"' not in result.output
+
+
 def test_scan_prints_findings_worst_first(monkeypatch) -> None:
     snapshot = _fixture("memory_pressure")
     snapshot["power_mode"] = "battery_saver"

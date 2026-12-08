@@ -115,7 +115,7 @@ def test_failed_probes_are_recorded(monkeypatch) -> None:
 def test_cli_version_and_json(monkeypatch) -> None:
     from whyslowpc import collector
 
-    monkeypatch.setattr(collector, "collect", lambda: {"samples": [{"cpu_pct": 3}]})
+    monkeypatch.setattr(collector, "collect", lambda **kwargs: {"samples": [{"cpu_pct": 3}]})
     runner = CliRunner()
     assert runner.invoke(app, ["--version"]).stdout.strip() == "0.1.0"
     result = runner.invoke(app, ["--json"])

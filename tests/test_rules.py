@@ -7,10 +7,22 @@ from whyslowpc.analyzer import friendly_name
 from whyslowpc.analyzer.rules import analyze, healthy_message
 
 FIXTURES = Path(__file__).parent / "fixtures"
+SNAPSHOT_FIXTURES = tuple(FIXTURES.glob("*.json"))
 
 
 def snapshot(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def test_fixtures_match_current_collector_contract() -> None:
+    for path in SNAPSHOT_FIXTURES:
+        data = json.loads(path.read_text())
+        assert {"net_link_mbps", "system_mount", "startup_items"} <= data.keys(), path.name
+        assert data["samples"], path.name
+        for sample in data["samples"]:
+            assert {"disk_free_pct", "disk_free_gb"} <= sample.keys(), path.name
+        for item in data["startup_items"] or []:
+            assert item["last_used_days"] is None, path.name
 
 
 @pytest.mark.parametrize(
