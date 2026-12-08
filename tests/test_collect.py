@@ -53,7 +53,8 @@ def test_sample_fields_and_single_process_iter(monkeypatch) -> None:
     monkeypatch.setattr(module.psutil, "disk_usage", lambda mount: NS(percent=25, free=2 ** 30))
     monkeypatch.setattr(module.psutil, "disk_io_counters", lambda: NS(busy_time=100))
     monkeypatch.setattr(module.psutil, "net_io_counters", lambda: NS(bytes_sent=10, bytes_recv=20))
-    monkeypatch.setattr(module.psutil, "cpu_freq", lambda: NS(current=2000, max=3000))
+    monkeypatch.setattr(module.psutil, "cpu_freq", lambda: NS(current=2000, max=3000),
+                        raising=False)
     monkeypatch.setattr(module.psutil, "sensors_temperatures", dict, raising=False)
     monkeypatch.setattr(module.psutil, "net_if_stats", lambda: {"eth0": NS(isup=True, speed=1000)})
 
@@ -77,6 +78,11 @@ def test_sample_fields_and_single_process_iter(monkeypatch) -> None:
         "disk_busy_pct", "disk_free_pct", "disk_free_gb", "net_sent_bps", "net_recv_bps", "temp_c",
         "cpu_mhz", "cpu_mhz_base", "procs",
     }
+    monkeypatch.delattr(module.psutil, "cpu_freq")
+    partial = sampler.sample()
+    assert partial["cpu_mhz"] is None
+    assert partial["procs"]
+    assert any(error["probe"] == "cpu_frequency" for error in sampler.errors)
 
 
 def test_system_mount_matches_partition_key(monkeypatch) -> None:

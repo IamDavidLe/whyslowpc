@@ -129,7 +129,7 @@ class Sampler:
             result["net_recv_bps"] = max(0.0, (network.bytes_recv - self._previous_net.bytes_recv) / elapsed)
         self._previous_net = network
 
-        frequency = _try(errors, "cpu_frequency", None, psutil.cpu_freq)
+        frequency = _try(errors, "cpu_frequency", None, lambda: psutil.cpu_freq())
         if frequency is not None:
             result["cpu_mhz"] = frequency.current
             result["cpu_mhz_base"] = frequency.max or None
