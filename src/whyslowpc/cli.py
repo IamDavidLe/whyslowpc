@@ -4,6 +4,7 @@ import json
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from whyslowpc import __version__
 from whyslowpc.analyzer import analyze, healthy_message
@@ -12,6 +13,7 @@ app = typer.Typer(help="See a read-only snapshot of your computer's resource use
                   invoke_without_command=True, no_args_is_help=False)
 service_app = typer.Typer(help="Manage the background watcher (coming later).")
 app.add_typer(service_app, name="service")
+SEVERITY_STYLE = {"critical": "bold red", "warning": "yellow", "info": "cyan"}
 
 
 def _collect_scan_snapshot() -> dict:
@@ -33,8 +35,9 @@ def _scan(as_json: bool) -> None:
         console.print(healthy_message(snapshot))
         return
     for finding in findings:
-        console.print(f"[{finding.severity}] {finding.evidence}")
-        console.print(f"  Try: {finding.suggested_fix}")
+        style = SEVERITY_STYLE[finding.severity]
+        console.print(f"[{style}]{finding.severity.upper()}[/] {escape(finding.evidence)}")
+        console.print(f"  Try: {escape(finding.suggested_fix)}")
 
 
 @app.callback()
