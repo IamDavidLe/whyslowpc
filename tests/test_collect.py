@@ -1,0 +1,133 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+from typer.testing import CliRunner
+
+from whyslowpc.cli import app
+from whyslowpc.collector import Sampler, collect
+from whyslowpc.config import Settings, load, save
+
+
+def test_snapshot_contract() -> None:
+    assert list(Sampler().snapshot()) == [
+        "os", "cpu_model", "cpu_cores", "ram_gb", "uptime_days", "power_mode", "net_link_mbps",
+        "system_mount",
+        "samples", "startup_items", "errors",
+    ]
+
+
+def test_collect_entry_point(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    calls = []
+
+    class FakeSampler:
+        def __init__(self, interval_s: float) -> None:
+            calls.append(("init", interval_s))
+            self._stop = NS(wait=lambda duration: calls.append(("wait", duration)))
+
+        def start(self) -> None:
+            calls.append(("start",))
+
+        def stop(self) -> None:
+            calls.append(("stop",))
+
+        def snapshot(self) -> dict:
+            return {"samples": []}
+
+    monkeypatch.setattr(module, "Sampler", FakeSampler)
+    assert collect(duration_s=2, interval_s=0.5) == {"samples": []}
+    assert calls == [("init", 0.5), ("start",), ("wait", 2), ("stop",)]
+
+
+def test_sample_fields_and_single_process_iter(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    calls = []
+    monkeypatch.setattr(module.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(module.psutil, "cpu_percent", lambda **kw: [10.0, 20.0] if kw.get("percpu") else 15.0)
+    monkeypatch.setattr(module.psutil, "virtual_memory", lambda: NS(percent=50, used=2 ** 30, total=2 ** 31))
+    monkeypatch.setattr(module.psutil, "swap_memory", lambda: NS(used=0))
+    monkeypatch.setattr(module.psutil, "disk_partitions", lambda **kw: [NS(mountpoint="/")])
+    monkeypatch.setattr(module.psutil, "disk_usage", lambda mount: NS(percent=25))
+    monkeypatch.setattr(module.psutil, "disk_io_counters", lambda: NS(busy_time=100))
+    monkeypatch.setattr(module.psutil, "net_io_counters", lambda: NS(bytes_sent=10, bytes_recv=20))
+    monkeypatch.setattr(module.psutil, "cpu_freq", lambda: NS(current=2000, max=3000))
+    monkeypatch.setattr(module.psutil, "sensors_temperatures", dict, raising=False)
+    monkeypatch.setattr(module.psutil, "net_if_stats", lambda: {"eth0": NS(isup=True, speed=1000)})
+
+    def process_iter(**kwargs):
+        calls.append(kwargs)
+        return [NS(info={"pid": 12, "name": "example", "cpu_percent": 20,
+                         "memory_info": NS(rss=2 ** 30), "io_counters": NS(write_bytes=100)})]
+
+    monkeypatch.setattr(module.psutil, "process_iter", process_iter)
+    sampler = Sampler()
+    sample = sampler.sample()
+    assert len(calls) == 1
+    assert len(sampler.samples) == 1
+    assert sample["disk_free_pct"] == {"/": 75}
+    assert sample["procs"][0]["ram_gb"] == 1.0
+    assert sampler.snapshot()["net_link_mbps"] == 1000.0
+    assert sampler.snapshot()["system_mount"] == "/"
+    assert set(sample) == {
+        "t", "cpu_pct", "per_core", "ram_pct", "ram_used_gb", "swap_used_gb",
+        "disk_busy_pct", "disk_free_pct", "net_sent_bps", "net_recv_bps", "temp_c",
+        "cpu_mhz", "cpu_mhz_base", "procs",
+    }
+
+
+def test_system_mount_matches_partition_key(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    monkeypatch.setattr(module.platform, "system", lambda: "Windows")
+    monkeypatch.setenv("SystemDrive", "C:")
+    assert module._system_mount({"C:\\": 25.0, "D:\\": 50.0}) == "C:\\"
+    assert module._system_mount({"D:\\": 50.0}) is None
+
+
+def test_failed_probes_are_recorded(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    def denied(*args, **kwargs):
+        raise PermissionError("denied")
+
+    for name in ("cpu_percent", "virtual_memory", "swap_memory", "disk_partitions",
+                 "disk_io_counters", "net_io_counters", "cpu_freq", "sensors_temperatures",
+                 "process_iter", "boot_time", "sensors_battery", "cpu_count", "net_if_stats"):
+        monkeypatch.setattr(module.psutil, name, denied, raising=False)
+    sampler = Sampler()
+    sampler.sample()
+    snapshot = sampler.snapshot()
+    assert snapshot["samples"]
+    assert snapshot["errors"]
+    assert all(set(error) == {"probe", "reason"} for error in snapshot["errors"])
+
+
+def test_cli_version_and_json(monkeypatch) -> None:
+    from whyslowpc import collector
+
+    monkeypatch.setattr(collector, "collect", lambda: {"samples": [{"cpu_pct": 3}]})
+    runner = CliRunner()
+    assert runner.invoke(app, ["--version"]).stdout.strip() == "0.1.0"
+    result = runner.invoke(app, ["--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["samples"][0]["cpu_pct"] == 3
+
+
+def test_cli_surface() -> None:
+    runner = CliRunner()
+    help_text = runner.invoke(app, ["--help"]).stdout
+    for command in ("scan", "top", "ask", "report", "history", "service", "config"):
+        assert command in help_text
+    for command in ("ask", "report", "history", "config", "service"):
+        result = runner.invoke(app, [command])
+        assert result.exit_code == 2
+        assert "Not implemented yet." in result.stdout
+
+
+def test_config_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "settings.toml"
+    save(Settings(ai_provider="claude", daily_ai_call_cap=4), path)
+    assert load(path).daily_ai_call_cap == 4

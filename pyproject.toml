@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whyslowpc"
+version = "0.1.0"
+description = "Find out why your PC is slow with a small, read-only system monitor."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+  "psutil", "typer", "rich", "platformdirs", "keyring", "desktop-notifier",
+  "tomli; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+claude = ["anthropic"]
+openai = ["openai"]
+mcp = ["mcp"]
+all = ["anthropic", "openai", "mcp"]
+dev = ["pytest", "ruff", "mypy"]
+
+[project.scripts]
+whyslowpc = "whyslowpc.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/whyslowpc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/whyslowpc"]
+ignore_missing_imports = true

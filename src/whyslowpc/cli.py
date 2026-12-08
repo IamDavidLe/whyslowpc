@@ -1,0 +1,116 @@
+"""Public command surface for the small system monitor."""
+
+import json
+
+import typer
+
+from whyslowpc import __version__
+
+app = typer.Typer(help="See a read-only snapshot of your computer's resource use.",
+                  invoke_without_command=True, no_args_is_help=False)
+service_app = typer.Typer(help="Manage the background watcher (coming later).")
+app.add_typer(service_app, name="service")
+
+
+def _scan(as_json: bool) -> None:
+    from whyslowpc.collector import collect
+
+    snapshot = collect()
+    if as_json:
+        typer.echo(json.dumps(snapshot))
+        return
+    typer.echo(json.dumps(snapshot, indent=2))
+
+
+@app.callback()
+def main(ctx: typer.Context,
+         json_output: bool = typer.Option(False, "--json", help="Debug: print the raw snapshot as JSON."),
+         version: bool = typer.Option(False, "--version", help="Show the version and exit.")) -> None:
+    ctx.obj = {"json": json_output}
+    if version:
+        typer.echo(__version__)
+        raise typer.Exit()
+    if ctx.invoked_subcommand is None:
+        _scan(json_output)
+
+
+@app.command(help="Collect one system snapshot.")
+def scan(ctx: typer.Context) -> None:
+    _scan(ctx.obj["json"])
+
+
+@app.command(help="Show the top resource-using processes live.")
+def top(once: bool = typer.Option(False, "--once", help="Render one sample and exit.")) -> None:
+    from rich.console import Console
+    from rich.live import Live
+    from rich.table import Table
+
+    from whyslowpc.collector import Sampler
+
+    sampler = Sampler()
+    sampler.start()
+
+    def render() -> Table:
+        sample = sampler.snapshot()["samples"][-1]
+        table = Table(title="Top processes")
+        for heading in ("PID", "Name", "CPU %", "RAM GB", "Write B/s"):
+            table.add_column(heading)
+        for process in sample["procs"]:
+            table.add_row(str(process["pid"]), process["name"],
+                          f'{process["cpu_pct"]:.1f}', f'{process["ram_gb"]:.2f}',
+                          f'{process["io_write_bps"]:.0f}')
+        return table
+
+    try:
+        if once:
+            Console().print(render())
+            return
+        with Live(render(), refresh_per_second=1) as live:
+            while True:
+                import time
+
+                time.sleep(5)
+                live.update(render())
+    finally:
+        sampler.stop()
+
+
+def _pending() -> None:
+    typer.echo("Not implemented yet.")
+    raise typer.Exit(code=2)
+
+
+@app.command(help="Ask an optional AI provider for a diagnosis (coming later).")
+def ask() -> None:
+    _pending()
+
+
+@app.command(help="Save a shareable report (coming later).")
+def report() -> None:
+    _pending()
+
+
+@app.command(help="Show recent slowdown history (coming later).")
+def history() -> None:
+    _pending()
+
+
+@app.command(name="config", help="View or change settings (coming later).")
+def config_command() -> None:
+    _pending()
+
+
+@service_app.callback(invoke_without_command=True)
+def service(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand is None:
+        _pending()
+
+
+@service_app.command(help="Start the watcher at login (coming later).")
+def install() -> None:
+    _pending()
+
+
+@service_app.command(help="Stop starting the watcher at login (coming later).")
+def uninstall() -> None:
+    _pending()

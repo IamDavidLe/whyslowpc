@@ -1,0 +1,254 @@
+"""Five-second sampler and bounded ten-minute history."""
+
+import importlib
+import os
+import platform
+import threading
+import time
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any
+
+import psutil
+
+GIB = 1024 ** 3
+
+
+def _platform_module(errors: deque[dict[str, str]]) -> Any:
+    system = platform.system().lower()
+    name = {"darwin": "macos", "windows": "windows", "linux": "linux"}.get(system)
+    if name is None:
+        return None
+    return _try(errors, "platform", None,
+                lambda: importlib.import_module(f"whyslowpc.collector.{name}"))
+
+
+def _error(errors: deque[dict[str, str]], probe: str, exc: Exception) -> None:
+    errors.append({"probe": probe, "reason": f"{type(exc).__name__}: {exc}"})
+
+
+def _try(errors: deque[dict[str, str]], probe: str, default: Any, fn: Any) -> Any:
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001 - every probe must degrade to partial data
+        _error(errors, probe, exc)
+        return default
+
+
+def _net_link_mbps(errors: deque[dict[str, str]], module: Any) -> float | None:
+    stats = _try(errors, "net_if_stats", {}, psutil.net_if_stats)
+    speeds = [float(value.speed) for name, value in stats.items()
+              if not name.lower().startswith("lo") and value.isup and value.speed > 0]
+    if len(speeds) == 1:
+        return speeds[0]
+    if module is not None:
+        return _try(errors, "platform_net_link", None, module.net_link_mbps)
+    return None
+
+
+def _system_mount(mounts: dict[str, float]) -> str | None:
+    if platform.system().lower() == "windows":
+        drive = os.environ.get("SystemDrive", "").rstrip("\\/").casefold()
+        matches = [mount for mount in mounts if mount.rstrip("\\/").casefold() == drive]
+        return matches[0] if drive and len(matches) == 1 else None
+    return "/" if platform.system().lower() in {"darwin", "linux"} and "/" in mounts else None
+
+
+class Sampler:
+    """Keep at most 120 samples; each tick calls process_iter only once."""
+
+    def __init__(self, interval_s: float = 5.0, window: int = 120) -> None:
+        self.interval_s = max(0.001, interval_s)
+        self.samples: deque[dict[str, Any]] = deque(maxlen=max(1, window))
+        self.errors: deque[dict[str, str]] = deque(maxlen=120)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._previous_time: float | None = None
+        self._previous_disk: Any = None
+        self._previous_net: Any = None
+        self._previous_proc_io: dict[int, int] = {}
+        self._system_mount: str | None = None
+
+    def sample(self) -> dict[str, Any]:
+        try:
+            return self._sample()
+        except Exception as exc:  # noqa: BLE001 - boundary for unexpected probe failures
+            _error(self.errors, "sample", exc)
+            partial = {
+                "t": datetime.now(timezone.utc).isoformat(), "cpu_pct": 0.0, "per_core": [],
+                "ram_pct": 0.0, "ram_used_gb": 0.0, "swap_used_gb": 0.0,
+                "disk_busy_pct": None, "disk_free_pct": {}, "net_sent_bps": 0.0,
+                "net_recv_bps": 0.0, "temp_c": None, "cpu_mhz": None,
+                "cpu_mhz_base": None, "procs": [],
+            }
+            self.samples.append(partial)
+            return partial
+
+    def _sample(self) -> dict[str, Any]:
+        errors = self.errors
+        now = time.monotonic()
+        elapsed = max(now - self._previous_time, 0.001) if self._previous_time else None
+        result: dict[str, Any] = {
+            "t": datetime.now(timezone.utc).isoformat(),
+            "cpu_pct": _try(errors, "cpu", 0.0, lambda: psutil.cpu_percent(interval=None)),
+            "per_core": _try(errors, "per_core", [], lambda: psutil.cpu_percent(interval=None, percpu=True)),
+            "ram_pct": 0.0, "ram_used_gb": 0.0, "swap_used_gb": 0.0,
+            "disk_busy_pct": None, "disk_free_pct": {},
+            "net_sent_bps": 0.0, "net_recv_bps": 0.0,
+            "temp_c": None, "cpu_mhz": None, "cpu_mhz_base": None,
+            "procs": [],
+        }
+        memory = _try(errors, "memory", None, psutil.virtual_memory)
+        if memory is not None:
+            result["ram_pct"] = float(memory.percent)
+            result["ram_used_gb"] = round(memory.used / GIB, 3)
+        swap = _try(errors, "swap", None, psutil.swap_memory)
+        if swap is not None:
+            result["swap_used_gb"] = round(swap.used / GIB, 3)
+
+        partitions = _try(errors, "partitions", [], lambda: psutil.disk_partitions(all=False))
+        for partition in partitions:
+            usage = _try(errors, f"disk_free:{partition.mountpoint}", None,
+                         lambda mount=partition.mountpoint: psutil.disk_usage(mount))
+            if usage is not None:
+                result["disk_free_pct"][partition.mountpoint] = round(100 - usage.percent, 2)
+        self._system_mount = _system_mount(result["disk_free_pct"])
+        disk = _try(errors, "disk_busy", None, psutil.disk_io_counters)
+        if elapsed and disk is not None and self._previous_disk is not None:
+            busy = getattr(disk, "busy_time", None)
+            previous = getattr(self._previous_disk, "busy_time", None)
+            if busy is not None and previous is not None:
+                result["disk_busy_pct"] = round(min(100.0, max(0.0, (busy - previous) / (elapsed * 10))), 2)
+        self._previous_disk = disk
+
+        network = _try(errors, "network", None, psutil.net_io_counters)
+        if elapsed and network is not None and self._previous_net is not None:
+            result["net_sent_bps"] = max(0.0, (network.bytes_sent - self._previous_net.bytes_sent) / elapsed)
+            result["net_recv_bps"] = max(0.0, (network.bytes_recv - self._previous_net.bytes_recv) / elapsed)
+        self._previous_net = network
+
+        frequency = _try(errors, "cpu_frequency", None, psutil.cpu_freq)
+        if frequency is not None:
+            result["cpu_mhz"] = frequency.current
+            result["cpu_mhz_base"] = frequency.max or None
+        temperatures = _try(errors, "temperature", {},
+                            lambda: psutil.sensors_temperatures())
+        if temperatures:
+            readings = [entry.current for group in temperatures.values() for entry in group
+                        if entry.current is not None]
+            result["temp_c"] = max(readings) if readings else None
+        if result["temp_c"] is None:
+            module = _platform_module(errors)
+            if module is not None:
+                result["temp_c"] = _try(errors, "platform_temperature", None,
+                                        module.temperature_c)
+
+        try:
+            processes = psutil.process_iter(attrs=["pid", "name", "cpu_percent", "memory_info", "io_counters"],
+                                            ad_value=None)
+            seen_io: dict[int, int] = {}
+            for process in processes:
+                try:
+                    info = process.info
+                    pid = int(info["pid"])
+                    io = info.get("io_counters")
+                    write_bytes = getattr(io, "write_bytes", None)
+                    if write_bytes is not None:
+                        seen_io[pid] = write_bytes
+                    previous_bytes = self._previous_proc_io.get(pid)
+                    write_bps = (max(0, write_bytes - previous_bytes) / elapsed
+                                 if elapsed and write_bytes is not None and previous_bytes is not None else 0.0)
+                    mem = info.get("memory_info")
+                    result["procs"].append({
+                        "pid": pid, "name": str(info.get("name") or "unknown"),
+                        "cpu_pct": float(info.get("cpu_percent") or 0.0),
+                        "ram_gb": round(getattr(mem, "rss", 0) / GIB, 3),
+                        "io_write_bps": write_bps, "net_bps": None,
+                    })
+                except (psutil.Error, OSError, KeyError, TypeError, ValueError) as exc:
+                    _error(errors, "process", exc)
+            self._previous_proc_io = seen_io
+            result["procs"].sort(key=lambda proc: (proc["cpu_pct"], proc["ram_gb"]), reverse=True)
+            result["procs"] = result["procs"][:15]
+        except Exception as exc:  # noqa: BLE001 - iterator may fail on protected processes
+            _error(errors, "processes", exc)
+        self.samples.append(result)
+        self._previous_time = now
+        return result
+
+    def snapshot(self) -> dict[str, Any]:
+        try:
+            return self._snapshot()
+        except Exception as exc:  # noqa: BLE001 - public snapshot always returns the contract
+            _error(self.errors, "snapshot", exc)
+            return {
+                "os": "unknown", "cpu_model": "unknown", "cpu_cores": 0,
+                "ram_gb": 0.0, "uptime_days": 0.0, "power_mode": "unknown",
+                "net_link_mbps": None, "samples": list(self.samples),
+                "system_mount": self._system_mount,
+                "startup_items": None, "errors": list(self.errors),
+            }
+
+    def _snapshot(self) -> dict[str, Any]:
+        errors = self.errors
+        memory = _try(errors, "memory_total", None, psutil.virtual_memory)
+        boot = _try(errors, "boot_time", None, psutil.boot_time)
+        battery = _try(errors, "battery", None, psutil.sensors_battery)
+        power_mode = "unknown"
+        if battery is not None:
+            power_mode = "ac" if battery.power_plugged else "battery"
+        startup = None
+        module = _platform_module(errors)
+        if module is not None:
+            startup = _try(errors, "startup", None, module.startup_items)
+            platform_power = _try(errors, "power_mode", "unknown", module.power_mode)
+            if platform_power != "unknown":
+                power_mode = platform_power
+        return {
+            "os": _try(errors, "os", "unknown", platform.platform),
+            "cpu_model": _try(errors, "cpu_model", "unknown", platform.processor) or "unknown",
+            "cpu_cores": _try(errors, "cpu_cores", 0, lambda: psutil.cpu_count(logical=True) or 0),
+            "ram_gb": round(memory.total / GIB, 3) if memory else 0.0,
+            "uptime_days": round(max(0.0, time.time() - boot) / 86400, 3) if boot else 0.0,
+            "power_mode": power_mode,
+            "net_link_mbps": _net_link_mbps(errors, module),
+            "system_mount": self._system_mount,
+            "samples": list(self.samples),
+            "startup_items": startup, "errors": list(errors),
+        }
+
+    def start(self) -> None:
+        try:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self.sample()
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        except Exception as exc:  # noqa: BLE001 - degraded sampler remains readable
+            _error(self.errors, "start", exc)
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.interval_s):
+            self.sample()
+
+    def stop(self) -> None:
+        try:
+            self._stop.set()
+            if self._thread is not None:
+                self._thread.join()
+                self._thread = None
+        except Exception as exc:  # noqa: BLE001 - degraded sampler remains readable
+            _error(self.errors, "stop", exc)
+
+
+def collect(duration_s: float = 30.0, interval_s: float = 5.0) -> dict[str, Any]:
+    sampler = Sampler(interval_s=interval_s)
+    sampler.start()
+    try:
+        sampler._stop.wait(max(0.0, duration_s))
+    except Exception as exc:  # noqa: BLE001 - public collector returns partial data
+        _error(sampler.errors, "collect", exc)
+    finally:
+        sampler.stop()
+    return sampler.snapshot()
