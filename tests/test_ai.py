@@ -3,7 +3,9 @@ import json
 import re
 import sys
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 from rich.console import Console
@@ -214,6 +216,31 @@ def test_unavailable_cost_estimate_does_not_block_diagnosis(tmp_path) -> None:
     assert (answer, cached) == ("Safe diagnosis", False)
     assert provider.calls == 1
     assert messages == ["Cost estimate unavailable. Trying the diagnosis; it may still succeed or fall back to local findings."]
+
+
+def test_daily_cap_is_atomic_across_concurrent_asks(tmp_path) -> None:
+    started = Event()
+    release = Event()
+
+    class SlowProvider(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            started.set()
+            assert release.wait(5)
+            return super().diagnose(snapshot, findings)
+
+    provider = SlowProvider()
+    path = tmp_path / "state.sqlite3"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(diagnose_once, provider, "test", {"ram_gb": 8}, [], 1, lambda message: None, path)
+        assert started.wait(5)
+        second = pool.submit(diagnose_once, provider, "test", {"ram_gb": 16}, [], 1, lambda message: None, path)
+        try:
+            with pytest.raises(ProviderUnavailable, match="cap"):
+                second.result(timeout=5)
+        finally:
+            release.set()
+        assert first.result(timeout=5) == ("Safe diagnosis", False)
+    assert provider.calls == 1
 
 
 def test_openai_uses_responses_api_with_redacted_input(monkeypatch) -> None:

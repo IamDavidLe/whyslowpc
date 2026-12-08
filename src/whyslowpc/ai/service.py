@@ -6,8 +6,9 @@ import hashlib
 import json
 import math
 import os
-import tempfile
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
@@ -18,34 +19,53 @@ from .redact import compact_summary
 def state_path() -> Path:
     from platformdirs import user_cache_dir
 
-    return Path(user_cache_dir("whyslowpc")) / "ai-state.json"
+    return Path(user_cache_dir("whyslowpc")) / "ai-state.sqlite3"
 
 
-def _load(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {}
-    except (FileNotFoundError, OSError, ValueError):
+def _load(connection: sqlite3.Connection, key: str) -> dict:
+    row = connection.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
+    if row is None:
         return {}
-
-
-def _save(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=".ai-state-", dir=path.parent)
     try:
-        os.chmod(temp_name, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(value, stream)
-        os.replace(temp_name, path)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
+        value = json.loads(row[0])
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _save(connection: sqlite3.Connection, key: str, value: dict) -> None:
+    connection.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)", (key, json.dumps(value)))
 
 
 def _fingerprint(snapshot: dict, findings: list[dict], provider: Provider, model: str) -> str:
     summary = compact_summary(snapshot, findings)
     content = json.dumps([provider.name, model, summary], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _cached_answer(connection: sqlite3.Connection, fingerprint: str) -> str | None:
+    cache = _load(connection, "cache")
+    answer = cache.get("answer")
+    return answer if cache.get("fingerprint") == fingerprint and isinstance(answer, str) else None
+
+
+def _reserve_call(connection: sqlite3.Connection, fingerprint: str, daily_cap: int, today: str) -> str | None:
+    """Atomically check cache and reserve one call across CLI processes."""
+    connection.execute("BEGIN IMMEDIATE")
+    cached = _cached_answer(connection, fingerprint)
+    if cached is not None:
+        connection.rollback()
+        return cached
+    quota = _load(connection, "quota")
+    used = quota.get("calls", 0) if quota.get("date") == today else 0
+    if not isinstance(used, int) or used < 0:
+        used = 0
+    if used >= max(0, daily_cap):
+        connection.rollback()
+        raise ProviderUnavailable(f"Daily AI call cap ({daily_cap}) reached. Showing local findings instead.")
+    _save(connection, "quota", {"date": today, "calls": used + 1})
+    connection.commit()
+    return None
 
 
 def diagnose_once(
@@ -59,30 +79,31 @@ def diagnose_once(
 ) -> tuple[str, bool]:
     """Return (Markdown answer, cache hit), enforcing the daily call limit."""
     path = path or state_path()
-    state = _load(path)
-    today = date.today().isoformat()
     fingerprint = _fingerprint(snapshot, findings, provider, model)
-    cached = state.get("cache")
-    if isinstance(cached, dict) and cached.get("fingerprint") == fingerprint and isinstance(cached.get("answer"), str):
-        return cached["answer"], True
-    used = state.get("calls", 0) if state.get("date") == today else 0
-    if not isinstance(used, int) or used < 0:
-        used = 0
-    if used >= max(0, daily_cap):
-        raise ProviderUnavailable(f"Daily AI call cap ({daily_cap}) reached. Showing local findings instead.")
     try:
-        estimate = provider.estimate_cost(snapshot, findings)  # type: ignore[attr-defined]
-    except ProviderUnavailable:
-        show_estimate("Cost estimate unavailable. Trying the diagnosis; it may still succeed or fall back to local findings.")
-    else:
-        if math.isfinite(estimate):
-            show_estimate(f"Estimated AI cost: ${estimate:.4f} for this diagnosis (actual cost may vary).")
-        else:
-            show_estimate("Cost estimate unavailable for this custom model; check your provider's current pricing.")
-    # Count the attempt before sending: an uncertain failure may still be billed.
-    state = {"date": today, "calls": used + 1, "cache": cached if isinstance(cached, dict) else {}}
-    _save(path, state)
-    answer = provider.diagnose(snapshot, findings)
-    state["cache"] = {"fingerprint": fingerprint, "answer": answer}
-    _save(path, state)
-    return answer, False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path, timeout=10.0)) as connection:
+            os.chmod(path, 0o600)
+            connection.execute("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            connection.commit()
+            cached = _cached_answer(connection, fingerprint)
+            if cached is not None:
+                return cached, True
+            try:
+                estimate = provider.estimate_cost(snapshot, findings)  # type: ignore[attr-defined]
+            except ProviderUnavailable:
+                show_estimate("Cost estimate unavailable. Trying the diagnosis; it may still succeed or fall back to local findings.")
+            else:
+                if math.isfinite(estimate):
+                    show_estimate(f"Estimated AI cost: ${estimate:.4f} for this diagnosis (actual cost may vary).")
+                else:
+                    show_estimate("Cost estimate unavailable for this custom model; check your provider's current pricing.")
+            cached = _reserve_call(connection, fingerprint, daily_cap, date.today().isoformat())
+            if cached is not None:
+                return cached, True
+            answer = provider.diagnose(snapshot, findings)
+            with connection:
+                _save(connection, "cache", {"fingerprint": fingerprint, "answer": answer})
+            return answer, False
+    except (OSError, sqlite3.Error) as exc:
+        raise ProviderUnavailable("AI cost controls are unavailable. Showing local findings instead.") from exc
