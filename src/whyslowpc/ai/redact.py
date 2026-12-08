@@ -33,14 +33,18 @@ def _clean_text(value: Any, limit: int = 180) -> str:
 def _app_name(value: Any) -> str:
     if not isinstance(value, str):
         return ""
-    # The collector's `name` field should already be an executable name. Treat
-    # an unexpected path or flag-style command line as hostile. Spaces are
-    # valid in names such as Google Chrome, Google Drive, and Microsoft Edge.
-    name = value.replace("\\", "/").rsplit("/", 1)[-1]
-    name = re.split(r"\s+--?[A-Za-z]", name, maxsplit=1)[0].strip()
+    # Remove command-line flags before taking a basename. Otherwise a flag
+    # value such as --user-data-dir=/Users/alice/Work Profile could become the
+    # apparent app name after splitting on the final slash.
+    name = re.split(r"\s+--?[A-Za-z0-9]", value, maxsplit=1)[0].strip()
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
     executable = re.match(r"^(.+?\.(?:exe|app))(?:\s|$)", name, re.IGNORECASE)
     if executable:
         name = executable.group(1)
+    # macOS commonly appends helper-role qualifiers. They are not part of the
+    # app identity, and retaining them would prevent process grouping.
+    while re.search(r"\s*\([^()]*\)\s*$", name):
+        name = re.sub(r"\s*\([^()]*\)\s*$", "", name).strip()
     if not name or re.search(r"[^A-Za-z0-9 ._+-]", name):
         return ""
     short = name[:60].strip()

@@ -97,6 +97,43 @@ def test_multiword_names_stay_distinct_before_analyzer_merges(monkeypatch) -> No
     assert {app["name"] for app in compact_summary(snapshot, [])["top_apps"]} == {"Google Chrome", "Google Drive"}
 
 
+def test_parenthesised_helper_names_are_grouped_instead_of_dropped(monkeypatch) -> None:
+    names = {
+        "Google Chrome Helper": "Chrome",
+        "Codex": "Codex",
+        "Claude Helper": "Claude Helper",
+        "GitHub Desktop Helper": "GitHub Desktop Helper",
+    }
+    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", types.SimpleNamespace(friendly_name=lambda name: names.get(name, name)))
+    snapshot = private_snapshot()
+    real_names = [
+        "Google Chrome Helper (Aperitif Renderer)",
+        "Google Chrome Helper (Aperitif)",
+        "Codex (Aperitif Renderer)",
+        "Claude Helper (Renderer)",
+        "GitHub Desktop Helper (Renderer)",
+    ]
+    snapshot["samples"][0]["procs"] = [
+        {"name": name, "cpu_pct": 10.0, "ram_gb": 1.0, "net_bps": 0.0} for name in real_names
+    ]
+    apps = {app["name"]: app for app in compact_summary(snapshot, [])["top_apps"]}
+    assert set(apps) == {"Chrome", "Codex", "Claude Helper", "GitHub Desktop Helper"}
+    assert apps["Chrome"]["cpu_pct"] == 20.0
+    assert apps["Chrome"]["ram_gb"] == 2.0
+
+
+def test_path_flags_are_removed_before_basename_extraction(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "whyslowpc.analyzer", types.SimpleNamespace(friendly_name=lambda name: name))
+    snapshot = private_snapshot()
+    snapshot["samples"][0]["procs"] = [
+        {"name": "/usr/bin/chrome.exe --user-data-dir=/Users/bob/Work Profile", "cpu_pct": 10.0, "ram_gb": 1.0, "net_bps": 0.0}
+    ]
+    apps = compact_summary(snapshot, [])["top_apps"]
+    assert apps[0]["name"] == "chrome.exe"
+    assert "bob" not in json.dumps(apps)
+    assert "Work Profile" not in json.dumps(apps)
+
+
 def test_low_disk_finding_keeps_numbers_without_mount_path() -> None:
     snapshot = ai_fixture()
     snapshot["system_mount"] = "/"
