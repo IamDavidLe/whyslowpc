@@ -1,0 +1,51 @@
+{
+  "os": "Test OS",
+  "cpu_model": "Example CPU",
+  "cpu_cores": 4,
+  "ram_gb": 16.0,
+  "uptime_days": 2.0,
+  "power_mode": "ac",
+  "net_link_mbps": null,
+  "system_mount": "/",
+  "samples": [
+    {
+      "t": "2026-12-08T12:00:00+00:00",
+      "cpu_pct": 42.0,
+      "per_core": [40.0, 44.0, 41.0, 43.0],
+      "ram_pct": 91.0,
+      "ram_used_gb": 14.6,
+      "swap_used_gb": 1.0,
+      "disk_busy_pct": 30.0,
+      "disk_free_pct": {"/": 45.0},
+      "disk_free_gb": {"/": 120.0},
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": null,
+      "cpu_mhz": null,
+      "cpu_mhz_base": null,
+      "procs": []
+    },
+    {
+      "t": "2026-12-08T12:00:05+00:00",
+      "cpu_pct": 44.0,
+      "per_core": [42.0, 45.0, 43.0, 46.0],
+      "ram_pct": 94.0,
+      "ram_used_gb": 15.0,
+      "swap_used_gb": 1.4,
+      "disk_busy_pct": 35.0,
+      "disk_free_pct": {"/": 45.0},
+      "disk_free_gb": {"/": 120.0},
+      "net_sent_bps": 1000.0,
+      "net_recv_bps": 2000.0,
+      "temp_c": null,
+      "cpu_mhz": null,
+      "cpu_mhz_base": null,
+      "procs": [
+        {"pid": 10, "name": "chrome.exe", "cpu_pct": 25.0, "ram_gb": 4.0, "io_write_bps": 0.0, "net_bps": 0.0},
+        {"pid": 11, "name": "Chrome Helper", "cpu_pct": 15.0, "ram_gb": 2.0, "io_write_bps": 0.0, "net_bps": 0.0}
+      ]
+    }
+  ],
+  "startup_items": [],
+  "errors": []
+}
