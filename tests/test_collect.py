@@ -50,7 +50,7 @@ def test_sample_fields_and_single_process_iter(monkeypatch) -> None:
     monkeypatch.setattr(module.psutil, "virtual_memory", lambda: NS(percent=50, used=2 ** 30, total=2 ** 31))
     monkeypatch.setattr(module.psutil, "swap_memory", lambda: NS(used=0))
     monkeypatch.setattr(module.psutil, "disk_partitions", lambda **kw: [NS(mountpoint="/")])
-    monkeypatch.setattr(module.psutil, "disk_usage", lambda mount: NS(percent=25))
+    monkeypatch.setattr(module.psutil, "disk_usage", lambda mount: NS(percent=25, free=2 ** 30))
     monkeypatch.setattr(module.psutil, "disk_io_counters", lambda: NS(busy_time=100))
     monkeypatch.setattr(module.psutil, "net_io_counters", lambda: NS(bytes_sent=10, bytes_recv=20))
     monkeypatch.setattr(module.psutil, "cpu_freq", lambda: NS(current=2000, max=3000))
@@ -68,12 +68,13 @@ def test_sample_fields_and_single_process_iter(monkeypatch) -> None:
     assert len(calls) == 1
     assert len(sampler.samples) == 1
     assert sample["disk_free_pct"] == {"/": 75}
+    assert sample["disk_free_gb"] == {"/": 1.0}
     assert sample["procs"][0]["ram_gb"] == 1.0
     assert sampler.snapshot()["net_link_mbps"] == 1000.0
     assert sampler.snapshot()["system_mount"] == "/"
     assert set(sample) == {
         "t", "cpu_pct", "per_core", "ram_pct", "ram_used_gb", "swap_used_gb",
-        "disk_busy_pct", "disk_free_pct", "net_sent_bps", "net_recv_bps", "temp_c",
+        "disk_busy_pct", "disk_free_pct", "disk_free_gb", "net_sent_bps", "net_recv_bps", "temp_c",
         "cpu_mhz", "cpu_mhz_base", "procs",
     }
 

@@ -77,7 +77,8 @@ class Sampler:
             partial = {
                 "t": datetime.now(timezone.utc).isoformat(), "cpu_pct": 0.0, "per_core": [],
                 "ram_pct": 0.0, "ram_used_gb": 0.0, "swap_used_gb": 0.0,
-                "disk_busy_pct": None, "disk_free_pct": {}, "net_sent_bps": 0.0,
+                "disk_busy_pct": None, "disk_free_pct": {}, "disk_free_gb": {},
+                "net_sent_bps": 0.0,
                 "net_recv_bps": 0.0, "temp_c": None, "cpu_mhz": None,
                 "cpu_mhz_base": None, "procs": [],
             }
@@ -93,7 +94,7 @@ class Sampler:
             "cpu_pct": _try(errors, "cpu", 0.0, lambda: psutil.cpu_percent(interval=None)),
             "per_core": _try(errors, "per_core", [], lambda: psutil.cpu_percent(interval=None, percpu=True)),
             "ram_pct": 0.0, "ram_used_gb": 0.0, "swap_used_gb": 0.0,
-            "disk_busy_pct": None, "disk_free_pct": {},
+            "disk_busy_pct": None, "disk_free_pct": {}, "disk_free_gb": {},
             "net_sent_bps": 0.0, "net_recv_bps": 0.0,
             "temp_c": None, "cpu_mhz": None, "cpu_mhz_base": None,
             "procs": [],
@@ -112,6 +113,7 @@ class Sampler:
                          lambda mount=partition.mountpoint: psutil.disk_usage(mount))
             if usage is not None:
                 result["disk_free_pct"][partition.mountpoint] = round(100 - usage.percent, 2)
+                result["disk_free_gb"][partition.mountpoint] = round(usage.free / GIB, 2)
         self._system_mount = _system_mount(result["disk_free_pct"])
         disk = _try(errors, "disk_busy", None, psutil.disk_io_counters)
         if elapsed and disk is not None and self._previous_disk is not None:
