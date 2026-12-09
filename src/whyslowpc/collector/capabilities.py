@@ -40,7 +40,13 @@ def _probe(identifier: str, fn: Callable[[], Capability]) -> Capability:
 
 
 def _cpu_frequency_is_dynamic() -> Capability:
-    frequency = psutil.cpu_freq()
+    # A missing attribute is a definitive answer, not an unknown: psutil does
+    # not expose cpu_freq on every macOS build, and an AttributeError escaping
+    # to _probe would report "unverified" when we in fact probed and found out.
+    probe = getattr(psutil, "cpu_freq", None)
+    if not callable(probe):
+        return _missing("cpu_frequency_is_dynamic", "psutil exposes no cpu_freq probe")
+    frequency = probe()
     if frequency is None:
         return _missing("cpu_frequency_is_dynamic", "psutil.cpu_freq() returned no reading")
     current = getattr(frequency, "current", None)
