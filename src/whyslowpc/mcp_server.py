@@ -28,10 +28,10 @@ def _collect(duration_s: float) -> dict:
     return collect(duration_s=duration_s, interval_s=5.0)
 
 
-def _findings(snapshot: dict) -> list[dict]:
-    from whyslowpc.analyzer import analyze
+def _results(snapshot: dict) -> list[dict]:
+    from whyslowpc.analyzer import analyze_results
 
-    return [asdict(finding) for finding in analyze(snapshot)]
+    return [asdict(result) for result in analyze_results(snapshot)]
 
 
 def snapshot_payload(duration_s: float = 10.0) -> dict:
@@ -45,12 +45,17 @@ def snapshot_payload(duration_s: float = 10.0) -> dict:
 def findings_payload(duration_s: float = 30.0) -> dict:
     """Redacted measurements plus what the local rules concluded."""
     snapshot = _collect(duration_s)
-    findings = _findings(snapshot)
-    summary = compact_summary(snapshot, findings)
+    results = _results(snapshot)
+    findings = [result["finding"] for result in results if result["finding"] is not None]
+    summary = compact_summary(snapshot, findings, results)
+    evaluation = summary.pop("rule_evaluation")
     return {
         "whyslowpc_version": __version__,
-        "healthy": not findings,
+        "healthy": not findings and not evaluation["not_checked"],
         "findings": summary.pop("findings", []),
+        "evaluated_rules": evaluation["evaluated_rules"],
+        "not_checked": evaluation["not_checked"],
+        "observation_duration_s": evaluation["observation_duration_s"],
         "measurements": summary,
     }
 
@@ -122,9 +127,10 @@ triggered it, and one safe `suggested_fix`. `healthy` is true when nothing was f
 is a real answer and not a failure. The same measurements used to reach those conclusions
 come back alongside them, so you can quote specific numbers.
 
-The rules stay silent when a measurement is unavailable rather than guessing, so an absent
-finding means "not detected", not "ruled out". Severity reflects the effect on the user's
-machine: critical is slowing them down now, info is worth knowing.
+`evaluated_rules` says which checks completed. `not_checked` gives the checks that could not
+complete and why, so an absent finding means "not detected", not "ruled out". Severity
+reflects the effect on the user's machine: critical is slowing them down now, info is worth
+knowing.
 
 These findings are read-only observations. Nothing is changed, no process is stopped, and
 you should not suggest deleting system files or disabling security software.\

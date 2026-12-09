@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 
 from whyslowpc import cli, report
 from whyslowpc.analyzer import Finding
+from whyslowpc.core import RuleResult
 
 SNAPSHOT = {
     "os": "Windows 11 23H2",
@@ -45,7 +46,7 @@ def test_markdown_orders_findings_worst_first_and_states_read_only() -> None:
     assert "Read-only: nothing was changed." in text
     assert "RAM is 94% full" in text
     assert "| Memory in use | 94% |" in text
-    assert "unavailable on this platform" in text
+    assert "- temperature" in text
 
 
 def test_markdown_shows_unknown_rather_than_guessing() -> None:
@@ -76,13 +77,15 @@ def test_healthy_report_says_so_in_both_formats() -> None:
 
 def test_json_payload_shape_is_documented_and_stable() -> None:
     data = json.loads(report.to_json(SNAPSHOT, FINDINGS, "AI says so."))
-    assert data["payload_version"] == 1
+    assert data["payload_version"] == 2
     assert set(data) == {"payload_version", "whyslowpc_version", "generated_at",
-                         "healthy", "findings", "ai_diagnosis", "snapshot"}
+                         "healthy", "findings", "evaluated_rules", "not_checked",
+                         "observation_duration_s", "data_quality", "ai_diagnosis", "snapshot"}
     assert data["healthy"] is False
     assert data["findings"][0]["severity"] == "critical"
     assert data["ai_diagnosis"] == "AI says so."
-    assert data["snapshot"]["samples"][0]["disk_free_gb"] == {"C:": 4.2}
+    assert data["snapshot"]["last_10_min"]["ram_latest_pct"] == 94.0
+    assert "C:" not in json.dumps(data)
 
 
 def test_json_payload_marks_a_clean_machine_healthy() -> None:
@@ -90,6 +93,35 @@ def test_json_payload_marks_a_clean_machine_healthy() -> None:
     assert data["healthy"] is True
     assert data["findings"] == []
     assert data["ai_diagnosis"] is None
+
+
+def test_reports_surface_scrubbed_not_checked_results_in_every_format() -> None:
+    results = [RuleResult.not_checked(
+        "disk_bottleneck", reason="no busy_time on /Users/alice/private",
+        missing_metrics=("disk_busy_pct",),
+    )]
+    markdown = report.to_markdown(SNAPSHOT, [], results=results)
+    page = report.to_html(SNAPSHOT, [], results=results)
+    hostile = json.loads(json.dumps(SNAPSHOT))
+    hostile["system_mount"] = "/Users/alice/private"
+    hostile["samples"][0]["procs"] = [{
+        "pid": 4242, "name": "/Users/alice/app --token secret", "cpu_pct": 1.0,
+        "ram_gb": 1.0, "io_write_bps": 0.0, "net_bps": None,
+    }]
+    hostile["errors"] = [{"probe": "process_name:4242", "reason": "/Users/alice/private"}]
+    data = report.payload(hostile, [], results=results)
+    for rendered in (markdown, page):
+        assert "What Could Not Be Checked on This Computer" in rendered
+        assert "disk bottleneck" in rendered
+        assert "/Users/alice/private" not in rendered
+        assert "alice" not in rendered
+    for private_detail in ("/Users/alice/private", "alice", "4242", "--token", "secret"):
+        assert private_detail not in json.dumps(data)
+    assert data["healthy"] is False
+    assert data["not_checked"] == [{
+        "rule": "disk_bottleneck", "reason": "[private details removed]",
+        "missing_metrics": ["disk_busy_pct"],
+    }]
 
 
 def test_ai_section_appears_only_when_text_is_present() -> None:

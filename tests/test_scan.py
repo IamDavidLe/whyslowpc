@@ -16,14 +16,15 @@ def test_scan_reports_healthy_snapshot(monkeypatch) -> None:
     monkeypatch.setattr(cli, "_collect_scan_snapshot", lambda: _fixture("healthy"))
     result = CliRunner().invoke(cli.app, ["scan"])
     assert result.exit_code == 0
-    assert "Your PC looks healthy. CPU 12%, RAM 58%, disk 9% busy." in result.output
+    assert "No problem was found in the checks that completed." in result.output
+    assert "What Could Not Be Checked on This Computer:" in result.output
 
 
 def test_bare_command_uses_plain_english_scan(monkeypatch) -> None:
     monkeypatch.setattr(cli, "_collect_scan_snapshot", lambda: _fixture("healthy"))
     result = CliRunner().invoke(cli.app, [])
     assert result.exit_code == 0
-    assert "Your PC looks healthy." in result.output
+    assert "No problem was found in the checks that completed." in result.output
     assert '"samples"' not in result.output
 
 

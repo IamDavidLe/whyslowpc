@@ -101,7 +101,7 @@ def runaway_process(snapshot: Snapshot) -> Finding | None:
         return None
     name = max(offenders, key=lambda item: groups[-1][item]["cpu_pct"])
     cpu = groups[-1][name]["cpu_pct"]
-    return Finding("runaway_process", "warning", f"{name} has used about {cpu:.0f}% of one CPU core for at least 2 minutes, which can make other apps wait.", f"If you are not using {name}, close its open work and restart that app.")
+    return Finding("runaway_process", "warning", f"{name} has used about {cpu:.0f}% of one CPU core for at least 2 minutes, which can make other apps wait.", f"If you are not using {name}, close its open work and restart that app.", ("samples.procs.cpu_pct",))
 
 
 def memory_pressure(snapshot: Snapshot) -> Finding | None:
@@ -120,7 +120,7 @@ def memory_pressure(snapshot: Snapshot) -> Finding | None:
     groups = _group_procs(latest)
     app = max(groups, key=lambda name: groups[name]["ram_gb"]) if groups else None
     offender = f" {app} is the largest listed app at {groups[app]['ram_gb']:.1f} GB." if app and groups[app]["ram_gb"] > 0 else ""
-    return Finding("memory_pressure", "critical", f"RAM is {ram:.0f}% full{detail} and swap use is rising. The PC may move work to slower storage.{offender}", "Close unused tabs or apps, then check whether memory use falls.")
+    return Finding("memory_pressure", "critical", f"RAM is {ram:.0f}% full{detail} and swap use is rising. The PC may move work to slower storage.{offender}", "Close unused tabs or apps, then check whether memory use falls.", ("samples.ram_pct", "samples.swap_used_gb"))
 
 
 def disk_bottleneck(snapshot: Snapshot) -> Finding | None:
@@ -132,7 +132,7 @@ def disk_bottleneck(snapshot: Snapshot) -> Finding | None:
     groups = _group_procs(samples[-1])
     app = max(groups, key=lambda name: groups[name]["io_write_bps"]) if groups else None
     writer = f" {app} is the largest listed writer." if app and groups[app]["io_write_bps"] > 0 else ""
-    return Finding("disk_bottleneck", "warning", f"The disk was over 90% busy for the last 3 checks ({busy:.0f}% now), so files and apps may open slowly.{writer}", "Pause large downloads or file copies and check whether disk busy time drops.")
+    return Finding("disk_bottleneck", "warning", f"The disk was over 90% busy for the last 3 checks ({busy:.0f}% now), so files and apps may open slowly.{writer}", "Pause large downloads or file copies and check whether disk busy time drops.", ("samples.disk_busy_pct",))
 
 
 def low_disk_space(snapshot: Snapshot) -> Finding | None:
@@ -157,9 +157,9 @@ def low_disk_space(snapshot: Snapshot) -> Finding | None:
         mount, pct = system_low
         os_name = snapshot.get("os")
         os_label = "Windows" if isinstance(os_name, str) and "windows" in os_name.lower() else "The operating system"
-        return Finding("low_disk_space", "critical", f"{space_text(mount, pct)} {os_label} needs room for updates and swap, and may slow down without it.", f"Review large personal files on {mount} and move or remove ones you no longer need.")
+        return Finding("low_disk_space", "critical", f"{space_text(mount, pct)} {os_label} needs room for updates and swap, and may slow down without it.", f"Review large personal files on {mount} and move or remove ones you no longer need.", ("latest.disk_free_pct", "latest.disk_free_gb"))
     mount, pct = min(low, key=lambda item: item[1])
-    return Finding("low_disk_space", "warning", f"{space_text(mount, pct)} Files and apps stored there may have trouble saving or updating.", f"Review large personal files on {mount} and move or remove ones you no longer need.")
+    return Finding("low_disk_space", "warning", f"{space_text(mount, pct)} Files and apps stored there may have trouble saving or updating.", f"Review large personal files on {mount} and move or remove ones you no longer need.", ("latest.disk_free_pct", "latest.disk_free_gb"))
 
 
 def thermal_throttling(snapshot: Snapshot) -> Finding | None:
@@ -172,7 +172,7 @@ def thermal_throttling(snapshot: Snapshot) -> Finding | None:
     if temp is not None:
         if temp < 90:
             return None
-        return Finding("thermal_throttling", "critical", f"The CPU is hot ({temp:.0f} °C) and running at {clock / 1000:.1f} GHz versus its {base / 1000:.1f} GHz base speed, which can slow work down.", "Give the vents room to breathe and check for dust or a stalled fan.")
+        return Finding("thermal_throttling", "critical", f"The CPU is hot ({temp:.0f} °C) and running at {clock / 1000:.1f} GHz versus its {base / 1000:.1f} GHz base speed, which can slow work down.", "Give the vents room to breathe and check for dust or a stalled fan.", ("latest.temp_c", "latest.cpu_mhz", "latest.cpu_mhz_base"))
     if snapshot.get("power_mode") != "ac":
         return None
     recent = _samples(snapshot)[-6:]
@@ -187,7 +187,7 @@ def thermal_throttling(snapshot: Snapshot) -> Finding | None:
             slow_busy += 1
     if slow_busy < 5:
         return None
-    return Finding("thermal_throttling", "warning", f"The CPU is running at {clock / 1000:.1f} GHz of its {base / 1000:.1f} GHz base speed while busy. Heat or a power limit may be slowing it down.", "Check that vents are clear and fans are working; also review the plugged-in power mode.")
+    return Finding("thermal_throttling", "warning", f"The CPU is running at {clock / 1000:.1f} GHz of its {base / 1000:.1f} GHz base speed while busy. Heat or a power limit may be slowing it down.", "Check that vents are clear and fans are working; also review the plugged-in power mode.", ("latest.cpu_mhz", "latest.cpu_mhz_base", "samples.cpu_pct"))
 
 
 def startup_overload(snapshot: Snapshot) -> Finding | None:
@@ -196,13 +196,13 @@ def startup_overload(snapshot: Snapshot) -> Finding | None:
         return None
     # last_used_days is reserved for later enrichment. A None value carries no
     # usage evidence, so only the item count is reported in v1.
-    return Finding("startup_overload", "info", f"{len(items)} apps are set to start at login. Starting many apps together can delay a usable desktop.", "Review your startup apps and turn off ones you recognize and do not need at login.")
+    return Finding("startup_overload", "info", f"{len(items)} apps are set to start at login. Starting many apps together can delay a usable desktop.", "Review your startup apps and turn off ones you recognize and do not need at login.", ("startup_items",))
 
 
 def battery_saver(snapshot: Snapshot) -> Finding | None:
     if snapshot.get("power_mode") != "battery_saver":
         return None
-    return Finding("battery_saver", "info", "Battery saver is on and may limit CPU speed to extend battery life.", "If you need more speed, plug in the charger or choose a higher power mode.")
+    return Finding("battery_saver", "info", "Battery saver is on and may limit CPU speed to extend battery life.", "If you need more speed, plug in the charger or choose a higher power mode.", ("power_mode",))
 
 
 def long_uptime(snapshot: Snapshot) -> Finding | None:
@@ -214,7 +214,7 @@ def long_uptime(snapshot: Snapshot) -> Finding | None:
     last = _number(samples[-1].get("ram_pct"))
     if first is None or last is None or last - first < 10:
         return None
-    return Finding("long_uptime", "info", f"The PC has been running for {days:.0f} days and RAM use rose {last - first:.0f} points during this check. A memory-hungry app may be accumulating work.", "Save your work and restart the PC when convenient, then see if memory use settles.")
+    return Finding("long_uptime", "info", f"The PC has been running for {days:.0f} days and RAM use rose {last - first:.0f} points during this check. A memory-hungry app may be accumulating work.", "Save your work and restart the PC when convenient, then see if memory use settles.", ("uptime_days", "samples.ram_pct"))
 
 
 def network_hog(snapshot: Snapshot) -> Finding | None:
@@ -238,7 +238,7 @@ def network_hog(snapshot: Snapshot) -> Finding | None:
         explanation = f"The network link is near capacity, which may slow other online work. {app} accounts for about {amount / total:.0%} of measured traffic."
     else:
         explanation = f"{app} accounts for about {amount / total:.0%} of measured network traffic ({amount / 1_000_000:.1f} MB/s). Other online work may feel slower."
-    return Finding("network_hog", "warning", explanation, f"Pause {app}'s download or upload if you do not need it right now.")
+    return Finding("network_hog", "warning", explanation, f"Pause {app}'s download or upload if you do not need it right now.", ("latest.net_sent_bps", "latest.net_recv_bps", "latest.procs.net_bps"))
 
 
 RULES = (runaway_process, memory_pressure, disk_bottleneck, low_disk_space, thermal_throttling, startup_overload, battery_saver, long_uptime, network_hog)

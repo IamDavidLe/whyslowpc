@@ -20,7 +20,8 @@ SYSTEM_PROMPT = (
 
 def build_prompt(snapshot: dict, findings: list[dict]) -> str:
     """Prepare only the compact allowlisted summary for an AI model."""
-    summary = compact_summary(snapshot, findings)
+    outcomes = snapshot.get("_rule_outcomes")
+    summary = compact_summary(snapshot, findings, outcomes if isinstance(outcomes, list) else None)
     count = len(summary["findings"])
     label = "finding" if count == 1 else "findings"
     instruction = (

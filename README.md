@@ -46,7 +46,7 @@ Python 3.10 or newer. Windows 10/11, macOS 12+, and Ubuntu 22.04+ are tested on 
 | `whyslowpc ask --dry-run` | Print exactly what *would* be sent, and send nothing |
 | `whyslowpc report` | Save a shareable report (`--format html`, `markdown`, or `json`) |
 | `whyslowpc config` | Choose an AI provider, model, and daily call cap |
-| `whyslowpc --json` | The documented machine-readable payload, for scripts |
+| `whyslowpc --json` | The documented [machine-readable payload](docs/json-payload.md), for scripts |
 | `whyslowpc-mcp` | Serve the read-only tools to an AI assistant (see below) |
 
 `history` and `service install` are in progress.

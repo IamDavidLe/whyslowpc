@@ -163,8 +163,8 @@ def test_cli_version_and_json(monkeypatch) -> None:
     assert result.exit_code == 0
     data = json.loads(result.stdout)
     # --json is the documented payload, not the raw snapshot.
-    assert data["payload_version"] == 1
-    assert data["snapshot"]["samples"][0]["cpu_pct"] == 3
+    assert data["payload_version"] == 2
+    assert data["snapshot"]["last_10_min"]["cpu_latest_pct"] == 3
     assert "findings" in data and "healthy" in data
 
 
