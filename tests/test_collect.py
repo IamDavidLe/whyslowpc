@@ -6,6 +6,7 @@ from typer.testing import CliRunner
 
 from whyslowpc.cli import app
 from whyslowpc.collector import Sampler, collect
+from whyslowpc.collector.sampler import _validated_measurements, legacy_snapshot
 from whyslowpc.config import Settings, _toml_scalar, load, save
 
 
@@ -110,6 +111,46 @@ def test_failed_probes_are_recorded(monkeypatch) -> None:
     assert snapshot["samples"]
     assert snapshot["errors"]
     assert all(set(error) == {"probe", "reason"} for error in snapshot["errors"])
+
+
+def test_legacy_projection_is_lossy_until_issue_24() -> None:
+    """#24 will expose unavailable measurements instead of these compatibility zeros."""
+    measurements = _validated_measurements(
+        {"cpu_pct": None, "ram_pct": None, "ram_used_gb": None, "swap_used_gb": None,
+         "disk_busy_pct": None, "net_sent_bps": None, "net_recv_bps": None,
+         "temp_c": None, "cpu_mhz": None, "cpu_mhz_base": None},
+        "2026-12-09T00:00:00+00:00",
+    )
+    assert not measurements["cpu_pct"].is_available
+    projected = legacy_snapshot(measurements)
+    assert projected["cpu_pct"] == 0.0
+    assert projected["net_recv_bps"] == 0.0
+    assert projected["disk_busy_pct"] is None
+    assert projected["cpu_mhz"] is None
+
+
+def test_elapsed_interval_accepts_a_zero_monotonic_origin(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    sampler = Sampler()
+    sampler._previous_time = 0.0
+    sampler._previous_net = NS(bytes_sent=10, bytes_recv=20)
+    monkeypatch.setattr(module.time, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(module.psutil, "net_io_counters", lambda: NS(bytes_sent=110, bytes_recv=220))
+    sample = sampler.sample()
+    assert sample["net_sent_bps"] == 100.0
+    assert sample["net_recv_bps"] == 200.0
+
+
+def test_static_process_io_error_is_recorded_once(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    monkeypatch.delattr(module.psutil.Process, "io_counters", raising=False)
+    sampler = Sampler()
+    sampler.sample()
+    sampler.sample()
+    errors = [error for error in sampler.errors if error["probe"] == "process_io"]
+    assert errors == [{"probe": "process_io", "reason": "unavailable on this platform"}]
 
 
 def test_cli_version_and_json(monkeypatch) -> None:

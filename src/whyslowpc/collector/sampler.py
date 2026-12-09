@@ -1,4 +1,9 @@
-"""Five-second sampler and bounded ten-minute history."""
+"""Five-second sampler and bounded ten-minute history.
+
+``legacy_snapshot`` is a compatibility projection scheduled for deletion in
+#24.  Until then, probes are validated into ``Measurement`` objects first and
+the historic dict shape is derived from that single source of truth.
+"""
 
 import importlib
 import os
@@ -7,11 +12,76 @@ import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any
 
 import psutil
 
+from whyslowpc.core import Measurement
+
 GIB = 1024 ** 3
+
+_NULLABLE_METRICS = frozenset({"disk_busy_pct", "temp_c", "cpu_mhz", "cpu_mhz_base"})
+_METRIC_UNITS = {
+    "cpu_pct": "percent",
+    "ram_pct": "percent",
+    "ram_used_gb": "GiB",
+    "swap_used_gb": "GiB",
+    "disk_busy_pct": "percent",
+    "net_sent_bps": "bytes/s",
+    "net_recv_bps": "bytes/s",
+    "temp_c": "celsius",
+    "cpu_mhz": "MHz",
+    "cpu_mhz_base": "MHz",
+}
+_PERCENT_METRICS = frozenset({"cpu_pct", "ram_pct", "disk_busy_pct"})
+
+
+def _validated_measurements(values: dict[str, Any], collected_at: str) -> dict[str, Measurement]:
+    """Validate raw scalar probe values without replacing absences with zero."""
+    measurements: dict[str, Measurement] = {}
+    for name, value in values.items():
+        unit = _METRIC_UNITS[name]
+        if value is None:
+            measurements[name] = Measurement.unavailable(
+                name, reason="probe returned no reading", unit=unit, source="sampler probe",
+                scope="host", collected_at=collected_at,
+            )
+        elif not isinstance(value, (int, float)) or not isfinite(value):
+            measurements[name] = Measurement.invalid(
+                name, reason="probe returned a non-finite or non-numeric value", unit=unit,
+                source="sampler probe", scope="host", collected_at=collected_at,
+            )
+        elif name in _PERCENT_METRICS and not 0.0 <= value <= 100.0:
+            measurements[name] = Measurement.invalid(
+                name, reason="probe returned a value outside the 0-100 percent range", unit=unit,
+                source="sampler probe", scope="host", collected_at=collected_at,
+            )
+        elif name.endswith("_gb") and value < 0:
+            measurements[name] = Measurement.invalid(
+                name, reason="probe returned a negative byte-derived value", unit=unit,
+                source="sampler probe", scope="host", collected_at=collected_at,
+            )
+        else:
+            measurements[name] = Measurement.ok(
+                name, float(value), unit=unit, source="sampler probe", scope="host",
+                collected_at=collected_at,
+            )
+    return measurements
+
+
+def legacy_snapshot(measurements: dict[str, Measurement]) -> dict[str, float | None]:
+    """Project validated metrics to the historic sample dict, lossily until #24."""
+    projected: dict[str, float | None] = {}
+    for name, measurement in measurements.items():
+        if measurement.is_available:
+            projected[name] = measurement.require()
+        elif name in _NULLABLE_METRICS:
+            projected[name] = None
+        else:
+            # Existing rules cannot express ``not_checked`` until #23/#24.
+            projected[name] = 0.0
+    return projected
 
 
 def _platform_module(errors: deque[dict[str, str]]) -> Any:
@@ -24,7 +94,9 @@ def _platform_module(errors: deque[dict[str, str]]) -> Any:
 
 
 def _error(errors: deque[dict[str, str]], probe: str, exc: Exception) -> None:
-    errors.append({"probe": probe, "reason": f"{type(exc).__name__}: {exc}"})
+    error = {"probe": probe, "reason": f"{type(exc).__name__}: {exc}"}
+    if error not in errors:
+        errors.append(error)
 
 
 def _try(errors: deque[dict[str, str]], probe: str, default: Any, fn: Any) -> Any:
@@ -68,44 +140,46 @@ class Sampler:
         self._previous_net: Any = None
         self._previous_proc_io: dict[int, int] = {}
         self._system_mount: str | None = None
+        self._process_io_available = hasattr(psutil.Process, "io_counters")
+        if not self._process_io_available:
+            self._record_static_error("process_io", "unavailable on this platform")
+
+    def _record_static_error(self, probe: str, reason: str) -> None:
+        error = {"probe": probe, "reason": reason}
+        if error not in self.errors:
+            self.errors.append(error)
 
     def sample(self) -> dict[str, Any]:
         try:
             return self._sample()
         except Exception as exc:  # noqa: BLE001 - boundary for unexpected probe failures
             _error(self.errors, "sample", exc)
-            partial = {
-                "t": datetime.now(timezone.utc).isoformat(), "cpu_pct": 0.0, "per_core": [],
-                "ram_pct": 0.0, "ram_used_gb": 0.0, "swap_used_gb": 0.0,
-                "disk_busy_pct": None, "disk_free_pct": {}, "disk_free_gb": {},
-                "net_sent_bps": 0.0,
-                "net_recv_bps": 0.0, "temp_c": None, "cpu_mhz": None,
-                "cpu_mhz_base": None, "procs": [],
+            collected_at = datetime.now(timezone.utc).isoformat()
+            measurements = _validated_measurements(
+                {name: None for name in _METRIC_UNITS}, collected_at
+            )
+            partial: dict[str, Any] = {
+                "t": collected_at, "per_core": [], "disk_free_pct": {}, "disk_free_gb": {},
+                "procs": [],
             }
+            partial.update(legacy_snapshot(measurements))
             self.samples.append(partial)
             return partial
 
     def _sample(self) -> dict[str, Any]:
         errors = self.errors
         now = time.monotonic()
-        elapsed = max(now - self._previous_time, 0.001) if self._previous_time else None
+        elapsed = max(now - self._previous_time, 0.001) if self._previous_time is not None else None
+        collected_at = datetime.now(timezone.utc).isoformat()
+        cpu_pct = _try(errors, "cpu", None, lambda: psutil.cpu_percent(interval=None))
+        per_core = _try(errors, "per_core", [], lambda: psutil.cpu_percent(interval=None, percpu=True))
         result: dict[str, Any] = {
-            "t": datetime.now(timezone.utc).isoformat(),
-            "cpu_pct": _try(errors, "cpu", 0.0, lambda: psutil.cpu_percent(interval=None)),
-            "per_core": _try(errors, "per_core", [], lambda: psutil.cpu_percent(interval=None, percpu=True)),
-            "ram_pct": 0.0, "ram_used_gb": 0.0, "swap_used_gb": 0.0,
-            "disk_busy_pct": None, "disk_free_pct": {}, "disk_free_gb": {},
-            "net_sent_bps": 0.0, "net_recv_bps": 0.0,
-            "temp_c": None, "cpu_mhz": None, "cpu_mhz_base": None,
+            "t": collected_at, "per_core": per_core,
+            "disk_free_pct": {}, "disk_free_gb": {},
             "procs": [],
         }
         memory = _try(errors, "memory", None, psutil.virtual_memory)
-        if memory is not None:
-            result["ram_pct"] = float(memory.percent)
-            result["ram_used_gb"] = round(memory.used / GIB, 3)
         swap = _try(errors, "swap", None, psutil.swap_memory)
-        if swap is not None:
-            result["swap_used_gb"] = round(swap.used / GIB, 3)
 
         partitions = _try(errors, "partitions", [], lambda: psutil.disk_partitions(all=False))
         for partition in partitions:
@@ -116,34 +190,36 @@ class Sampler:
                 result["disk_free_gb"][partition.mountpoint] = round(usage.free / GIB, 2)
         self._system_mount = _system_mount(result["disk_free_pct"])
         disk = _try(errors, "disk_busy", None, psutil.disk_io_counters)
+        disk_busy_pct = None
         if elapsed and disk is not None and self._previous_disk is not None:
             busy = getattr(disk, "busy_time", None)
             previous = getattr(self._previous_disk, "busy_time", None)
             if busy is not None and previous is not None:
-                result["disk_busy_pct"] = round(min(100.0, max(0.0, (busy - previous) / (elapsed * 10))), 2)
+                disk_busy_pct = round(min(100.0, max(0.0, (busy - previous) / (elapsed * 10))), 2)
         self._previous_disk = disk
 
         network = _try(errors, "network", None, psutil.net_io_counters)
+        net_sent_bps = None
+        net_recv_bps = None
         if elapsed and network is not None and self._previous_net is not None:
-            result["net_sent_bps"] = max(0.0, (network.bytes_sent - self._previous_net.bytes_sent) / elapsed)
-            result["net_recv_bps"] = max(0.0, (network.bytes_recv - self._previous_net.bytes_recv) / elapsed)
+            net_sent_bps = max(0.0, (network.bytes_sent - self._previous_net.bytes_sent) / elapsed)
+            net_recv_bps = max(0.0, (network.bytes_recv - self._previous_net.bytes_recv) / elapsed)
         self._previous_net = network
 
         frequency = _try(errors, "cpu_frequency", None, lambda: psutil.cpu_freq())
-        if frequency is not None:
-            result["cpu_mhz"] = frequency.current
-            result["cpu_mhz_base"] = frequency.max or None
+        cpu_mhz = getattr(frequency, "current", None)
+        cpu_mhz_base = getattr(frequency, "max", None) or None
         temperatures = _try(errors, "temperature", {},
                             lambda: psutil.sensors_temperatures())
+        temp_c = None
         if temperatures:
             readings = [entry.current for group in temperatures.values() for entry in group
                         if entry.current is not None]
-            result["temp_c"] = max(readings) if readings else None
-        if result["temp_c"] is None:
+            temp_c = max(readings) if readings else None
+        if temp_c is None:
             module = _platform_module(errors)
             if module is not None:
-                result["temp_c"] = _try(errors, "platform_temperature", None,
-                                        module.temperature_c)
+                temp_c = _try(errors, "platform_temperature", None, module.temperature_c)
 
         try:
             processes = psutil.process_iter(attrs=["pid", "cpu_percent", "memory_info"],
@@ -170,9 +246,7 @@ class Sampler:
                 pid = entry["pid"]
                 entry["name"] = _try(errors, f"process_name:{pid}", "unknown",
                                       lambda process=selected[pid]: process.name())
-            if not hasattr(psutil.Process, "io_counters"):
-                errors.append({"probe": "process_io", "reason": "unavailable on this platform"})
-            else:
+            if self._process_io_available:
                 for entry in result["procs"]:
                     pid = entry["pid"]
                     io = _try(errors, f"process_io:{pid}", None,
@@ -187,6 +261,22 @@ class Sampler:
             self._previous_proc_io = seen_io
         except Exception as exc:  # noqa: BLE001 - iterator may fail on protected processes
             _error(errors, "processes", exc)
+        measurements = _validated_measurements(
+            {
+                "cpu_pct": cpu_pct,
+                "ram_pct": getattr(memory, "percent", None),
+                "ram_used_gb": round(memory.used / GIB, 3) if memory is not None else None,
+                "swap_used_gb": round(swap.used / GIB, 3) if swap is not None else None,
+                "disk_busy_pct": disk_busy_pct,
+                "net_sent_bps": net_sent_bps,
+                "net_recv_bps": net_recv_bps,
+                "temp_c": temp_c,
+                "cpu_mhz": cpu_mhz,
+                "cpu_mhz_base": cpu_mhz_base,
+            },
+            collected_at,
+        )
+        result.update(legacy_snapshot(measurements))
         self.samples.append(result)
         self._previous_time = now
         return result
