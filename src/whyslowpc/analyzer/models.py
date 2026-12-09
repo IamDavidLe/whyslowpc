@@ -6,5 +6,6 @@ callers, which keep importing from here unchanged.
 """
 
 from whyslowpc.core.evidence import Finding, Severity
+from whyslowpc.core.rules import RuleOutcome, RuleRequirement, RuleResult
 
-__all__ = ["Finding", "Severity"]
+__all__ = ["Finding", "RuleOutcome", "RuleRequirement", "RuleResult", "Severity"]

@@ -6,8 +6,12 @@ the fields agreed in the collector contract; it does not inspect the host PC.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from datetime import datetime
 from math import isfinite
 from typing import Any
+
+from whyslowpc.core import Capability, RuleRequirement, RuleResult
 
 from .models import Finding
 
@@ -241,9 +245,252 @@ RULES = (runaway_process, memory_pressure, disk_bottleneck, low_disk_space, ther
 _RANK = {"critical": 0, "warning": 1, "info": 2}
 
 
-def analyze(snapshot: Snapshot) -> list[Finding]:
-    """Return available findings, most severe first."""
-    findings = [finding for rule in RULES if (finding := rule(snapshot)) is not None]
+RULE_REQUIREMENTS: dict[str, RuleRequirement] = {
+    "runaway_process": RuleRequirement(
+        rule="runaway_process",
+        required_metrics=("samples.procs.name", "samples.procs.cpu_pct"),
+        min_observation_s=115.0,
+        min_sample_coverage=1.0,
+        thresholds={"sample_interval_s": 5.0, "cpu_pct": 80.0},
+    ),
+    "memory_pressure": RuleRequirement(
+        rule="memory_pressure",
+        required_metrics=("samples.ram_pct", "samples.swap_used_gb"),
+        min_observation_s=0.1,
+        min_sample_coverage=0.8,
+        thresholds={"sample_interval_s": 0.1},
+    ),
+    "disk_bottleneck": RuleRequirement(
+        rule="disk_bottleneck",
+        required_metrics=("samples.disk_busy_pct",),
+        required_capabilities=("disk_busy_time",),
+        min_observation_s=0.2,
+        min_sample_coverage=0.8,
+        thresholds={"sample_interval_s": 5.0, "busy_pct": 90.0},
+    ),
+    "low_disk_space": RuleRequirement(
+        rule="low_disk_space",
+        required_metrics=("latest.disk_free_pct",),
+        min_sample_coverage=1.0,
+        thresholds={"free_pct": 10.0},
+    ),
+    "thermal_throttling": RuleRequirement(
+        rule="thermal_throttling",
+        required_metrics=("latest.cpu_mhz", "latest.cpu_mhz_base"),
+        optional_metrics=("latest.temp_c",),
+        required_capabilities=("thermal_signal",),
+        min_sample_coverage=1.0,
+        thresholds={"temperature_c": 90.0, "clock_ratio": 0.7},
+    ),
+    "startup_overload": RuleRequirement(
+        rule="startup_overload",
+        required_metrics=("startup_items",),
+        thresholds={"startup_item_count": 10.0},
+    ),
+    "battery_saver": RuleRequirement(
+        rule="battery_saver",
+        required_metrics=("power_mode",),
+    ),
+    "long_uptime": RuleRequirement(
+        rule="long_uptime",
+        required_metrics=("uptime_days", "samples.ram_pct"),
+        min_observation_s=0.1,
+        min_sample_coverage=0.8,
+        thresholds={"sample_interval_s": 0.1, "uptime_days": 14.0},
+    ),
+    "network_hog": RuleRequirement(
+        rule="network_hog",
+        required_metrics=(
+            "latest.net_sent_bps", "latest.net_recv_bps", "latest.procs.net_bps",
+        ),
+        optional_metrics=("net_link_mbps",),
+        min_sample_coverage=1.0,
+        thresholds={"host_traffic_bps": 1_000_000.0, "app_share": 0.7},
+    ),
+}
+
+
+def _valid_metric(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return isfinite(float(value))
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (dict, list, tuple, set)):
+        return bool(value)
+    return False
+
+
+def _path_values(value: Any, parts: list[str]) -> list[Any]:
+    if not parts:
+        return [value]
+    part, *rest = parts
+    if part == "procs":
+        procs = value.get("procs") if isinstance(value, dict) else None
+        if not isinstance(procs, list):
+            return []
+        return [leaf for proc in procs if isinstance(proc, dict)
+                for leaf in _path_values(proc, rest)]
+    if isinstance(value, dict) and part in value:
+        return _path_values(value[part], rest)
+    return []
+
+
+def _sample_metric_coverage(snapshot: Snapshot, path: str) -> tuple[int, int]:
+    samples = _samples(snapshot)
+    parts = path.removeprefix("samples.").split(".")
+    valid = sum(
+        any(_valid_metric(value) for value in _path_values(sample, parts))
+        for sample in samples
+    )
+    return valid, max(len(samples), 1)
+
+
+def _metric_available(snapshot: Snapshot, path: str) -> bool:
+    if path.startswith("latest."):
+        sample = _latest(snapshot)
+        return any(_valid_metric(value) for value in _path_values(sample, path[7:].split(".")))
+    if path.startswith("samples."):
+        valid, total = _sample_metric_coverage(snapshot, path)
+        # Coverage is applied by _requirement_status; this boolean only checks
+        # that the metric appeared at least once in the observation window.
+        return valid > 0 and total > 0
+    return any(_valid_metric(value) for value in _path_values(snapshot, path.split(".")))
+
+
+def _observation_duration(snapshot: Snapshot) -> float:
+    times: list[datetime] = []
+    for sample in _samples(snapshot):
+        value = sample.get("t")
+        if not isinstance(value, str):
+            continue
+        try:
+            times.append(datetime.fromisoformat(value))
+        except ValueError:
+            continue
+    if len(times) < 2:
+        return 0.0
+    return max(0.0, (max(times) - min(times)).total_seconds())
+
+
+def _capability_map(
+    capabilities: Mapping[str, Capability] | Iterable[Capability] | None,
+) -> dict[str, Capability]:
+    if capabilities is None:
+        return {}
+    if isinstance(capabilities, Mapping):
+        return dict(capabilities)
+    return {capability.identifier: capability for capability in capabilities}
+
+
+def _requirement_status(
+    snapshot: Snapshot,
+    requirement: RuleRequirement,
+    capabilities: Mapping[str, Capability] | Iterable[Capability] | None,
+) -> tuple[tuple[str, ...], str | None]:
+    missing: list[str] = []
+    reasons: list[str] = []
+    observed = _observation_duration(snapshot)
+    if requirement.min_observation_s and observed < requirement.min_observation_s:
+        missing.append("observation_duration_s")
+        reasons.append(
+            f"The scan covered {observed:.1f} seconds; this check needs "
+            f"at least {requirement.min_observation_s:.1f} seconds."
+        )
+
+    for path in requirement.required_metrics:
+        label = path.rsplit(".", 1)[-1]
+        if path.startswith("samples."):
+            valid, actual = _sample_metric_coverage(snapshot, path)
+            # Duration and coverage are independent facts. A short scan can
+            # still collect a metric for every sample it actually has.
+            coverage = valid / actual
+            if coverage < requirement.min_sample_coverage:
+                missing.append(label)
+                reasons.append(f"Required measurement {label} is unavailable or too sparse.")
+        elif not _metric_available(snapshot, path):
+            missing.append(label)
+            reasons.append(f"Required measurement {label} is unavailable.")
+
+    capabilities_by_name = _capability_map(capabilities)
+    for identifier in requirement.required_capabilities:
+        capability = capabilities_by_name.get(identifier)
+        if capability is None or not capability.usable:
+            label = f"capability:{identifier}"
+            missing.append(label)
+            reasons.append(f"The {identifier.replace('_', ' ')} capability is not verified.")
+
+    if not missing:
+        return (), None
+    # Keep the user-facing reason independent of metric values and collector
+    # error text, which can contain paths or other machine-specific details.
+    return tuple(dict.fromkeys(missing)), " ".join(dict.fromkeys(reasons))
+
+
+def analyze(
+    snapshot: Snapshot,
+    capabilities: Mapping[str, Capability] | Iterable[Capability] | None = None,
+) -> list[RuleResult]:
+    """Evaluate every declared rule and retain explicit gaps in the result."""
+    results: list[RuleResult] = []
+    for rule in RULES:
+        requirement = RULE_REQUIREMENTS[rule.__name__]
+        missing, reason = _requirement_status(snapshot, requirement, capabilities)
+        if rule is battery_saver and snapshot.get("power_mode") == "unknown":
+            missing = tuple(dict.fromkeys((*missing, "power_mode")))
+            reason = "The power mode could not be determined on this computer."
+        if missing:
+            results.append(RuleResult.not_checked(
+                rule.__name__, requirement=requirement,
+                missing_metrics=missing, reason=reason or "Required information is unavailable.",
+            ))
+            continue
+        finding = rule(snapshot)
+        if finding is None:
+            results.append(RuleResult.not_detected(rule.__name__, requirement=requirement))
+        else:
+            results.append(RuleResult.detected(rule.__name__, finding, requirement=requirement))
+    return sorted(
+        results,
+        key=lambda result: (
+            _RANK.get(result.finding.severity, 3) if result.finding is not None else 4,
+            result.rule,
+        ),
+    )
+
+
+def _legacy_capabilities(snapshot: Snapshot) -> dict[str, Capability]:
+    """Infer only signal presence for callers using the pre-capability API."""
+    capabilities: dict[str, Capability] = {}
+    if any(_number(sample.get("disk_busy_pct")) is not None for sample in _samples(snapshot)):
+        capabilities["disk_busy_time"] = Capability.available(
+            "disk_busy_time", detail="A valid disk busy-time measurement is present.",
+        )
+    sample = _latest(snapshot)
+    recent = _samples(snapshot)[-6:]
+    slow_busy = 0
+    for tick in recent:
+        clock = _number(tick.get("cpu_mhz"))
+        base = _number(tick.get("cpu_mhz_base"))
+        cpu = _number(tick.get("cpu_pct"))
+        if (clock is not None and base is not None and base > 0 and cpu is not None
+                and clock < 0.7 * base and cpu > 70):
+            slow_busy += 1
+    if (_number(sample.get("temp_c")) is not None
+            or (snapshot.get("power_mode") == "ac" and len(recent) == 6 and slow_busy >= 5)):
+        capabilities["thermal_signal"] = Capability.available(
+            "thermal_signal", detail="A usable thermal diagnostic signal is present.",
+        )
+    return capabilities
+
+
+def analyze_findings(snapshot: Snapshot) -> list[Finding]:
+    """Compatibility shim for the pre-result API used by reports and interfaces."""
+    results = analyze(snapshot, _legacy_capabilities(snapshot))
+    findings = [result.finding for result in results if result.finding is not None]
     return sorted(findings, key=lambda finding: _RANK[finding.severity])
 
 
