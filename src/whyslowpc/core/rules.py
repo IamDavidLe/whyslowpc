@@ -7,7 +7,9 @@ of a healthy machine. See notes/architecture-rule.md sections 7 and 10.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Literal
 
 from whyslowpc.core.evidence import Finding
@@ -31,9 +33,16 @@ class RuleRequirement:
     required_capabilities: tuple[str, ...] = field(default_factory=tuple)
     min_observation_s: float = 0.0
     min_sample_coverage: float = 1.0
-    thresholds: dict[str, float] = field(default_factory=dict)
+    thresholds: Mapping[str, float] = field(default_factory=dict)
+
+    def __hash__(self) -> int:
+        # See Measurement.__hash__: a mapping field defeats the generated one.
+        return hash((self.rule, self.required_metrics, self.optional_metrics,
+                     self.required_capabilities, self.min_observation_s,
+                     self.min_sample_coverage, tuple(sorted(self.thresholds.items()))))
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "thresholds", MappingProxyType(dict(self.thresholds)))
         if not self.rule or not self.rule.strip():
             raise ValueError("RuleRequirement.rule must be a non-empty string")
         if self.min_observation_s < 0:

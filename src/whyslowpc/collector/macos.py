@@ -6,9 +6,17 @@ from pathlib import Path
 
 def startup_items() -> list[dict[str, str | float | None]]:
     items: list[dict[str, str | float | None]] = []
-    for directory in (Path.home() / "Library/LaunchAgents", Path("/Library/LaunchAgents")):
+    # "source" carries a stable label, never str(directory): the user directory
+    # lives under Path.home() and would publish the account name through
+    # report.payload(), which embeds the raw snapshot in --json. windows.py
+    # already stores a label ("HKCU Run") for the same reason.
+    locations = (
+        (Path.home() / "Library/LaunchAgents", "User LaunchAgents"),
+        (Path("/Library/LaunchAgents"), "System LaunchAgents"),
+    )
+    for directory, label in locations:
         if directory.exists():
-            items.extend({"name": p.stem, "source": str(directory), "last_used_days": None}
+            items.extend({"name": p.stem, "source": label, "last_used_days": None}
                          for p in directory.glob("*.plist"))
     return items
 

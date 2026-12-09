@@ -182,8 +182,11 @@ class Sampler:
         swap = _try(errors, "swap", None, psutil.swap_memory)
 
         partitions = _try(errors, "partitions", [], lambda: psutil.disk_partitions(all=False))
-        for partition in partitions:
-            usage = _try(errors, f"disk_free:{partition.mountpoint}", None,
+        # Probe labels land in snapshot["errors"], which report.payload() publishes
+        # in --json and renders in the HTML report. They must stay free of volume
+        # names, paths and PIDs; an ordinal keeps separate failures distinguishable.
+        for index, partition in enumerate(partitions):
+            usage = _try(errors, f"disk_free:#{index}", None,
                          lambda mount=partition.mountpoint: psutil.disk_usage(mount))
             if usage is not None:
                 result["disk_free_pct"][partition.mountpoint] = round(100 - usage.percent, 2)
@@ -242,14 +245,14 @@ class Sampler:
             result["procs"].sort(key=lambda proc: (proc["cpu_pct"], proc["ram_gb"]), reverse=True)
             result["procs"] = result["procs"][:15]
             seen_io: dict[int, int] = {}
-            for entry in result["procs"]:
+            for rank, entry in enumerate(result["procs"]):
                 pid = entry["pid"]
-                entry["name"] = _try(errors, f"process_name:{pid}", "unknown",
+                entry["name"] = _try(errors, f"process_name:#{rank}", "unknown",
                                       lambda process=selected[pid]: process.name())
             if self._process_io_available:
-                for entry in result["procs"]:
+                for rank, entry in enumerate(result["procs"]):
                     pid = entry["pid"]
-                    io = _try(errors, f"process_io:{pid}", None,
+                    io = _try(errors, f"process_io:#{rank}", None,
                               lambda process=selected[pid]: process.io_counters())
                     write_bytes = getattr(io, "write_bytes", None)
                     if write_bytes is None:

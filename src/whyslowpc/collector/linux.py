@@ -6,9 +6,14 @@ from pathlib import Path
 
 def startup_items() -> list[dict[str, str | float | None]]:
     items: list[dict[str, str | float | None]] = []
-    for directory in (Path.home() / ".config/autostart", Path("/etc/xdg/autostart")):
+    # "source" carries a stable label, never str(directory): see macos.py.
+    locations = (
+        (Path.home() / ".config/autostart", "User autostart"),
+        (Path("/etc/xdg/autostart"), "System autostart"),
+    )
+    for directory, label in locations:
         if directory.exists():
-            items.extend({"name": p.stem, "source": str(directory), "last_used_days": None}
+            items.extend({"name": p.stem, "source": label, "last_used_days": None}
                          for p in directory.glob("*.desktop"))
     return items
 

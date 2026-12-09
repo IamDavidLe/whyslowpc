@@ -167,3 +167,29 @@ def test_finding_is_shared_with_the_analyzer_layer():
     from whyslowpc.analyzer import Finding as AnalyzerFinding
 
     assert AnalyzerFinding is Finding
+
+
+def test_measurement_mapping_is_hashable_and_immutable() -> None:
+    """frozen=True does not protect a mapping field; __post_init__ and __hash__ must."""
+    import pytest
+
+    from whyslowpc.core import Measurement
+
+    measurement = Measurement.ok(
+        name="cpu_pct", value=10.0, unit="percent", source="psutil",
+        scope="host", collected_at="2026-01-01T00:00:00+00:00",
+    )
+    assert len({measurement, measurement}) == 1
+    with pytest.raises(TypeError):
+        measurement.metadata["leak"] = "/Users/someone"  # type: ignore[index]
+
+
+def test_rule_requirement_mapping_is_hashable_and_immutable() -> None:
+    import pytest
+
+    from whyslowpc.core import RuleRequirement
+
+    requirement = RuleRequirement(rule="cpu_saturation", thresholds={"cpu_pct": 85.0})
+    assert len({requirement, requirement}) == 1
+    with pytest.raises(TypeError):
+        requirement.thresholds["cpu_pct"] = 1.0  # type: ignore[index]
