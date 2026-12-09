@@ -15,7 +15,7 @@ dependencies = [
   # where it does not, so identical code reached opposite verdicts about what
   # macOS supports. Remaining bounds are tracked in #34.
   "psutil", "typer", "rich", "platformdirs", "keyring", "desktop-notifier",
-  "textual>=0.80",
+  "textual>=1.0",
   "tomli; python_version < '3.11'",
 ]
 

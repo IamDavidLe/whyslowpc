@@ -13,8 +13,16 @@ from rich.table import Table
 from rich.text import Text
 
 from whyslowpc.ui.model import HealthView
-from whyslowpc.ui.safe import rich_text
+from whyslowpc.ui.safe import rich_text, safe_name
+from whyslowpc.ui.tabs import Selection
 from whyslowpc.ui.theme import STYLE, Gauge, style_for
+
+#: Rich's ``Text.__add__`` keeps the LEFT operand's base style and applies it
+#: to the whole result, so ``Text("you ", style=bold) + Text(question)`` drew
+#: the user's own words in bold teal. A span of "none" does not undo a base
+#: style. ``Text.assemble`` has no base style, so every two-tone line is built
+#: with it instead of with ``+``.
+PLAIN = "default"
 
 _SPARK = "▁▂▃▄▅▆▇█"
 
@@ -122,3 +130,40 @@ def ai_panel(insight: str | None) -> RenderableType:
             "or 'whyslowpc diagnose' for the evidence-based local diagnosis.",
             style=STYLE["muted"]))
     return Group(title, Text(insight, style=STYLE["warning"]))
+
+
+def selection(choice: Selection | None) -> RenderableType:
+    """What the user has selected, or how to select something."""
+    title = Text("SELECTED PROCESS", style=STYLE["heading"])
+    if choice is None:
+        return Group(title, Text(
+            "Nothing selected. Open the PROCESSES tab and click a row, "
+            "or move with the arrow keys and press Enter.",
+            style=STYLE["muted"]))
+    headline = Text.assemble(
+        (safe_name(choice.name), STYLE["primary"]),
+        ("  " + choice.label, STYLE["muted"]),
+    )
+    return Group(title, headline, Text(choice.evidence(), style=STYLE["muted"]))
+
+
+def conversation(turns: tuple[tuple[str, str], ...]) -> RenderableType:
+    """The question-and-answer log for the ASK tab.
+
+    Questions are the user's own words and answers come from a provider, so
+    both are rendered as Text objects: a provider that returned "[red]" must
+    not be able to restyle the rest of the screen.
+    """
+    if not turns:
+        return Text(
+            "Ask anything about what is on screen. Nothing is sent anywhere "
+            "until AI analysis is enabled.",
+            style=STYLE["muted"])
+    body: list[RenderableType] = []
+    for role, text in turns:
+        if role == "you":
+            body.append(Text.assemble(("you  ", STYLE["primary"]), (text, PLAIN)))
+        else:
+            body.append(Text.assemble(("✦    ", STYLE["ai"]), (text, STYLE["muted"])))
+        body.append(Text(""))
+    return Group(*body)

@@ -130,3 +130,36 @@ class Gauge:
             return self.label, "─" * width, self.display or "not checked"
         filled = max(0, min(width, round(width * self.value / 100.0)))
         return self.label, "█" * filled + "░" * (width - filled), f"{self.value:.0f}%"
+
+
+def textual_theme() -> object:
+    """The same palette as a Textual theme.
+
+    Textual colours its own chrome -- the tab underline, the footer keys, the
+    table cursor -- from a theme, not from a widget's CSS. Without this the
+    dashboard rendered its content in the project palette while Textual drew a
+    blue underline and orange footer keys around it, which is two design
+    systems on one screen. Built here so there is still exactly one definition
+    of every colour.
+    """
+    from textual.theme import Theme as TextualTheme
+
+    return TextualTheme(
+        name="whyslowpc",
+        primary=PRIMARY,
+        secondary=AI,
+        accent=PRIMARY,
+        warning=WARNING,
+        error=CRITICAL,
+        success=HEALTHY,
+        background=BACKGROUND,
+        surface=BACKGROUND,
+        panel=BACKGROUND,
+        dark=True,
+        variables={
+            "footer-key-foreground": PRIMARY,
+            "footer-description-foreground": MUTED,
+            "block-cursor-background": PRIMARY,
+            "block-cursor-foreground": BACKGROUND,
+        },
+    )

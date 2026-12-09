@@ -142,8 +142,8 @@ def test_dashboard_renders_without_a_tty_and_never_probes_on_redraw() -> None:
         async with app.run_test() as pilot:
             await pilot.pause()
             before = calls["n"]
-            app.action_toggle_processes()   # a redraw
-            app.action_toggle_history()     # another redraw
+            app.action_show("processes")   # a redraw
+            app.action_show("limits")       # another redraw
             assert calls["n"] == before, "redraw must not re-read the sampler"
             assert before >= 1, "the dashboard must have read the sampler at least once"
 
@@ -180,3 +180,207 @@ def test_renderers_emit_concrete_colours_not_rich_theme_names() -> None:
 
     for status in ("healthy", "warning", "critical", "not_checked", "failed", "ai", "info"):
         assert "#" in style_for(status), f"{status} must resolve to a real colour"
+
+
+# --- interaction -------------------------------------------------------------
+
+def _busy_snapshot() -> dict:
+    return {
+        "samples": [{
+            "cpu_pct": 55.0, "ram_pct": 80.0, "t": "2026-01-01T00:00:00+00:00",
+            "procs": [
+                {"name": "/Applications/Chrome.app/chrome", "cpu_pct": 61.0,
+                 "ram_gb": 2.4, "pid": 1024},
+                {"name": "python", "cpu_pct": 12.0, "ram_gb": 0.3, "pid": 2048},
+                {"name": "[red]evil[/red]", "cpu_pct": 1.0, "ram_gb": 0.1, "pid": 4096},
+            ],
+        }],
+        "errors": [],
+    }
+
+
+class _StubSampler:
+    def __init__(self, snapshot: dict) -> None:
+        self._snapshot = snapshot
+
+    def snapshot(self) -> dict:
+        return self._snapshot
+
+
+def test_selection_type_cannot_carry_a_pid() -> None:
+    """A structural ban, not a review comment: notes/ui.md forbids PIDs in any
+    AI context, so the type an AI prompt is built from has no field for one."""
+    import dataclasses
+
+    from whyslowpc.ui.tabs import AskRequest, Selection
+
+    fields = {f.name for f in dataclasses.fields(Selection)}
+    assert fields == {"rank", "name", "cpu_pct", "ram_gb"}
+    assert not fields & {"pid", "path", "exe", "cmdline", "username", "user"}
+    assert "pid" not in {f.name for f in dataclasses.fields(AskRequest)}
+
+
+def test_selection_resanitises_its_name() -> None:
+    """The boundary does not trust its caller, even though the view model has
+    already sanitised every row."""
+    from whyslowpc.ui.tabs import Selection
+
+    choice = Selection(rank=1, name="/Users/mac/secret/\x1b[31mapp")
+    assert choice.name == "app"
+    assert "\x1b" not in choice.name
+    assert "mac" not in choice.name
+    assert choice.label == "process #1"
+
+
+def test_clicking_a_process_selects_it_and_never_exposes_a_pid() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            choice = app.select_rank(1)
+            assert choice is not None
+            assert choice.name == "chrome", "the path must be reduced to a basename"
+            assert choice.cpu_pct == 61.0
+            evidence = choice.evidence()
+            for leak in ("1024", "Users", "Applications", "/"):
+                assert leak not in evidence, f"{leak!r} leaked into the AI evidence line"
+
+    asyncio.run(drive())
+
+
+def test_process_table_has_no_pid_column_and_lists_every_kept_process() -> None:
+    import asyncio
+
+    from textual.widgets import DataTable
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#proc_table", DataTable)
+            labels = [str(column.label) for column in table.columns.values()]
+            assert "PID" not in [label.upper() for label in labels]
+            assert table.row_count == 3, "the tab shows every process, not just the top 5"
+
+    asyncio.run(drive())
+
+
+def test_asking_without_opt_in_sends_nothing_and_invents_nothing() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", ask=None)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.select_rank(1)
+            app._answer("why is this slow?")
+            roles = [role for role, _ in app._turns]
+            assert roles == ["you", "ai"]
+            reply = app._turns[1][1]
+            assert "not enabled" in reply
+            assert "nothing was sent" in reply
+            assert "chrome" in reply, "the local evidence must still be shown"
+
+    asyncio.run(drive())
+
+
+def test_the_ask_handler_receives_only_the_request() -> None:
+    """The handler is the AI seam. It must be given a Selection and nothing
+    else -- no snapshot, no process dict, nothing a PID survives in."""
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+    from whyslowpc.ui.tabs import AskRequest
+
+    seen: list[AskRequest] = []
+
+    def handler(request: AskRequest) -> str:
+        seen.append(request)
+        return "answer"
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", ask=handler)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.select_rank(2)
+            app._answer("what is this?")
+
+    asyncio.run(drive())
+    assert len(seen) == 1
+    assert seen[0].question == "what is this?"
+    assert seen[0].about is not None
+    assert seen[0].about.name == "python"
+    assert seen[0].about.rank == 2
+
+
+def test_a_failing_ai_handler_does_not_take_the_dashboard_down() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    def handler(request: object) -> str:
+        raise RuntimeError("provider refused")
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", ask=handler)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.select_rank(1)
+            app._answer("why?")
+            assert "provider refused" in app._turns[1][1]
+            assert app.is_running
+
+    asyncio.run(drive())
+
+
+def test_selecting_a_process_that_has_gone_returns_none() -> None:
+    """A process can exit between a click and the next redraw."""
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.select_rank(99) is None
+
+    asyncio.run(drive())
+
+
+def test_every_tab_in_the_registry_exists_in_the_dashboard() -> None:
+    """The menu bar comes from the registry, so a registry entry with no pane
+    would advertise a tab that does nothing -- which notes/ui.md forbids."""
+    import asyncio
+
+    from textual.widgets import TabbedContent
+
+    from whyslowpc.ui.dashboard import Dashboard
+    from whyslowpc.ui.tabs import TABS
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            tabs = app.query_one("#tabs", TabbedContent)
+            for spec in TABS:
+                tabs.active = spec.id          # raises if the pane is missing
+                await pilot.pause()
+                assert tabs.active == spec.id
+
+    asyncio.run(drive())

@@ -36,6 +36,10 @@ class HealthView:
     state_status: Status
     gauges: tuple[Gauge, ...]
     processes: tuple[dict[str, Any], ...]
+    #: Every process the sampler kept (it keeps 15), for the PROCESSES tab.
+    #: ``processes`` stays the short overview list so the two screens cannot
+    #: disagree about the top rows: it is a slice of this, not a second read.
+    all_processes: tuple[dict[str, Any], ...]
     cpu_history: tuple[float, ...]
     observed_s: float
     sample_count: int
@@ -43,6 +47,17 @@ class HealthView:
     not_checked: tuple[tuple[str, str], ...] = ()
     failures: tuple[str, ...] = ()
     platform_line: str = ""
+
+    def process_at(self, rank: int) -> dict[str, Any] | None:
+        """The row the user selected, by its displayed rank. None if it is gone.
+
+        A process can leave between a click and the next redraw, so callers
+        must handle None rather than assume the rank is still valid.
+        """
+        for row in self.all_processes:
+            if row.get("rank") == rank:
+                return row
+        return None
 
     @property
     def alert_count(self) -> int:
@@ -92,6 +107,8 @@ def build_view(snapshot: dict[str, Any], results: list[Any] | None = None) -> He
         Gauge("SWAP", None, display=_swap_display(latest)),
     )
 
+    all_rows = tuple(_safe_rows(latest))
+
     measured = [g for g in gauges if g.value is not None]
     if detected:
         worst = max((getattr(f, "severity", "") for r in detected
@@ -110,7 +127,8 @@ def build_view(snapshot: dict[str, Any], results: list[Any] | None = None) -> He
         state=state,
         state_status=state_status,
         gauges=gauges,
-        processes=tuple(_safe_rows(latest)),
+        processes=tuple(all_rows[:5]),
+        all_processes=all_rows,
         cpu_history=history,
         observed_s=_observed_seconds(snapshot),
         sample_count=len(samples),
@@ -140,9 +158,15 @@ def _swap_display(latest: dict[str, Any]) -> str | None:
     return f"{used:.1f}G used" if isinstance(used, (int, float)) else None
 
 
-def _safe_rows(latest: dict[str, Any]) -> list[dict[str, Any]]:
+def _safe_rows(latest: dict[str, Any], limit: int = 15) -> list[dict[str, Any]]:
+    """Display rows for every process kept, sanitised, with no PID field.
+
+    The limit matches the sampler's own cap. Nothing is re-read or re-sorted
+    here: the order is the collector's, so the rank shown is the rank the
+    probe labels used.
+    """
     rows = []
-    for rank, proc in enumerate(latest.get("procs", [])[:5]):
+    for rank, proc in enumerate(latest.get("procs", [])[:limit]):
         if isinstance(proc, dict):
             rows.append({
                 "rank": rank + 1,
