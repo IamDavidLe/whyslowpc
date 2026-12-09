@@ -1,0 +1,150 @@
+"""Tests for the terminal UI: theme, safety, view model, renderers, dashboard.
+
+Everything here runs without a TTY, an AI key, a network connection or
+privileged access, as notes/ui.md requires.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from whyslowpc.ui import render
+from whyslowpc.ui.model import build_view
+from whyslowpc.ui.safe import process_label, safe_name
+from whyslowpc.ui.theme import PALETTE, Gauge, build_console, color_enabled
+
+
+def _plain(renderable) -> str:
+    console = build_console(force_terminal=False, width=100)
+    with console.capture() as captured:
+        console.print(renderable)
+    return captured.get()
+
+
+# --- design system ----------------------------------------------------------
+
+def test_palette_matches_the_specified_hex_values() -> None:
+    """These exact values are the design system; drift is a spec violation."""
+    assert PALETTE == {
+        "background": "#0D1117", "primary": "#58D6BE", "healthy": "#3FB950",
+        "warning": "#E3B341", "critical": "#F85149", "ai": "#BC8CFF",
+        "muted": "#8B949E",
+    }
+
+
+def test_no_color_is_respected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert color_enabled() is False
+    assert "\x1b[" not in _plain(render.gauges((Gauge("CPU", 95.0),)))
+
+
+# --- never turn missing data into healthy -----------------------------------
+
+def test_unmeasured_gauge_says_not_checked_and_never_zero_percent() -> None:
+    _, bar, reading = Gauge("DISK", None).render_text()
+    assert reading == "not checked"
+    assert "0%" not in reading
+    assert "█" not in bar
+
+
+def test_empty_snapshot_is_limited_visibility_not_healthy() -> None:
+    view = build_view({"samples": [], "errors": []})
+    assert view.state == "LIMITED VISIBILITY"
+    assert view.state_status == "not_checked"
+    assert all(g.value is None for g in view.gauges)
+
+
+def test_empty_snapshot_does_not_claim_everything_was_checked() -> None:
+    text = _plain(render.limits(build_view({"samples": [], "errors": []})))
+    assert "No measurements were collected" in text
+    assert "Everything available" not in text
+
+
+def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:
+    snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}],
+                "errors": [{"probe": "cpu", "reason": "boom"}]}
+    cpu = build_view(snapshot).gauges[0]
+    assert cpu.value is None and cpu.status == "not_checked"
+
+
+def test_a_genuine_zero_reading_is_kept_not_discarded() -> None:
+    """cpu_pct legitimately reads 0.0 as a sampling artifact; hiding it loses data."""
+    snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}], "errors": []}
+    assert build_view(snapshot).gauges[0].value == 0.0
+
+
+# --- privacy ----------------------------------------------------------------
+
+def test_no_pid_column_and_no_pid_in_rendered_processes() -> None:
+    snapshot = {"errors": [], "samples": [{"t": "2026-01-01T00:00:00+00:00", "procs": [
+        {"pid": 4231, "name": "python", "cpu_pct": 52.1, "ram_gb": 3.1}]}]}
+    text = _plain(render.processes(build_view(snapshot)))
+    assert "PID" not in text
+    assert "4231" not in text
+    assert "python" in text
+
+
+@pytest.mark.parametrize("raw,forbidden", [
+    ("/usr/libexec/secretd", "/usr/libexec"),
+    ("C:\\Users\\someone\\app.exe", "someone"),
+])
+def test_paths_and_usernames_are_stripped_from_process_names(raw: str, forbidden: str) -> None:
+    assert forbidden not in safe_name(raw)
+
+
+def test_process_names_cannot_drive_the_terminal_or_forge_markup() -> None:
+    assert "\x1b" not in safe_name("\x1b[31mFAKE\x1b[0m")
+    assert safe_name("\x1b[31mFAKE\x1b[0m") == "FAKE"
+    # Rendered through rich_text, markup is not interpreted.
+    assert "injected" in _plain(render.processes(build_view(
+        {"errors": [], "samples": [{"t": "2026-01-01T00:00:00+00:00",
+                                    "procs": [{"name": "[red]injected[/red]", "cpu_pct": 1.0}]}]})))
+
+
+def test_process_label_is_an_ordinal() -> None:
+    assert process_label(0) == "process #1"
+
+
+# --- honesty about the observation window -----------------------------------
+
+def test_history_label_reports_the_window_actually_observed() -> None:
+    assert "LAST 0s" in build_view({"samples": [], "errors": []}).history_label
+
+
+# --- AI ---------------------------------------------------------------------
+
+def test_ai_panel_never_invents_a_conclusion_when_unconfigured() -> None:
+    text = _plain(render.ai_panel(None))
+    assert "not configured" in text
+    assert "diagnose" in text
+
+
+# --- dashboard --------------------------------------------------------------
+
+def test_dashboard_renders_without_a_tty_and_never_probes_on_redraw() -> None:
+    """Driven with asyncio.run so the suite needs no async pytest plugin."""
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    calls = {"n": 0}
+
+    class FakeSampler:
+        def snapshot(self) -> dict:
+            calls["n"] += 1
+            return {"samples": [{"cpu_pct": 91.0, "ram_pct": 40.0,
+                                 "t": "2026-01-01T00:00:00+00:00", "procs": []}],
+                    "errors": []}
+
+    app = Dashboard(FakeSampler(), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            before = calls["n"]
+            app.action_toggle_processes()   # a redraw
+            app.action_toggle_history()     # another redraw
+            assert calls["n"] == before, "redraw must not re-read the sampler"
+            assert before >= 1, "the dashboard must have read the sampler at least once"
+
+    asyncio.run(drive())

@@ -1,5 +1,6 @@
 """Public command surface for the small system monitor."""
 
+import sys
 from pathlib import Path
 
 import typer
@@ -71,7 +72,43 @@ def main(ctx: typer.Context,
         typer.echo(__version__)
         raise typer.Exit()
     if ctx.invoked_subcommand is None:
-        _scan(json_output)
+        # notes/ui.md makes the bare command the live dashboard. --json and a
+        # non-interactive stdout keep the old one-shot behaviour, so piping and
+        # scripting are unaffected and no TUI is started where none can render.
+        if json_output or not sys.stdout.isatty():
+            _scan(json_output)
+        else:
+            from whyslowpc.ui.dashboard import run_dashboard
+            run_dashboard(__version__)
+
+
+
+@app.command(help="Show a quick, one-shot overview of this computer's resource use.")
+def status(ctx: typer.Context,
+           seconds: float = typer.Option(6.0, "--seconds", help="How long to observe.")) -> None:
+    """The non-interactive counterpart to the dashboard.
+
+    Same view model, same renderers, so the two can never disagree about what
+    was measured or about what could not be checked.
+    """
+    from whyslowpc.analyzer.rules import analyze
+    from whyslowpc.collector import collect
+    from whyslowpc.ui import render
+    from whyslowpc.ui.model import build_view
+    from whyslowpc.ui.theme import build_console
+
+    console = build_console()
+    snapshot = collect(duration_s=max(2.0, seconds), interval_s=2.0)
+    view = build_view(snapshot, analyze(snapshot))
+    console.print(render.header(view, __version__))
+    console.print()
+    console.print(render.health_summary(view))
+    console.print()
+    console.print(render.cpu_history(view))
+    console.print()
+    console.print(render.processes(view))
+    console.print()
+    console.print(render.limits(view))
 
 
 @app.command(help="Check this PC for 30 seconds and explain what may be slowing it down.")
