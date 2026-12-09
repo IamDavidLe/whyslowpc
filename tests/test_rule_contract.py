@@ -7,14 +7,16 @@ patterns; this test proves the collector can supply the declared inputs.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
-from math import ceil, isfinite
+from math import isfinite
 from typing import Any
 
 import pytest
 
 from whyslowpc.analyzer.rules import RULE_REQUIREMENTS
 from whyslowpc.collector import collect
+from whyslowpc.core import Capability
 from whyslowpc.core.rules import RuleRequirement
 
 
@@ -66,6 +68,7 @@ def _duration(snapshot: dict[str, Any]) -> float:
 
 def unmet_requirements(
     snapshot: dict[str, Any], requirements: list[RuleRequirement] | tuple[RuleRequirement, ...],
+    capabilities: Mapping[str, Capability] | None = None,
 ) -> list[tuple[str, tuple[str, ...]]]:
     """Return rules whose declared metrics, capability, or observation needs are unmet."""
     unmet: list[tuple[str, tuple[str, ...]]] = []
@@ -73,9 +76,6 @@ def unmet_requirements(
     samples = [sample for sample in samples if isinstance(sample, dict)] if isinstance(samples, list) else []
     for requirement in requirements:
         missing: list[str] = []
-        interval = requirement.thresholds.get("sample_interval_s", 5.0)
-        expected = (ceil(requirement.min_observation_s / interval) + 1
-                    if requirement.min_observation_s > 0 and interval > 0 else 1)
         if requirement.min_observation_s and _duration(snapshot) < requirement.min_observation_s:
             missing.append("observation_duration_s")
 
@@ -85,7 +85,7 @@ def unmet_requirements(
                 parts = path.removeprefix("samples.").split(".")
                 present = sum(any(_available(value) for value in _values(sample, parts))
                               for sample in samples)
-                coverage = present / max(len(samples), expected, 1)
+                coverage = present / max(len(samples), 1)
                 if coverage < requirement.min_sample_coverage:
                     missing.append(label)
             elif path.startswith("latest."):
@@ -96,9 +96,11 @@ def unmet_requirements(
             elif not _available(snapshot.get(path)):
                 missing.append(label)
 
-        # Capability declarations are not part of the frozen snapshot dict.
-        # A collector snapshot alone therefore cannot prove these requirements.
-        missing.extend(f"capability:{name}" for name in requirement.required_capabilities)
+        capabilities_by_name = capabilities or {}
+        for name in requirement.required_capabilities:
+            capability = capabilities_by_name.get(name)
+            if capability is None or not capability.usable:
+                missing.append(f"capability:{name}")
         if missing:
             unmet.append((requirement.rule, tuple(dict.fromkeys(missing))))
     return unmet
@@ -132,10 +134,25 @@ def _failure(rule: str, missing: tuple[str, ...], snapshot: dict[str, Any]) -> s
 KNOWN_ISSUE_25_GAPS = ("runaway_process", "network_hog", "disk_bottleneck", "thermal_throttling")
 
 
+def test_unmet_requirements_uses_an_injected_capability_map() -> None:
+    snapshot = {
+        "samples": [
+            {"t": "2026-12-08T12:00:00+00:00", "disk_busy_pct": 20.0},
+            {"t": "2026-12-08T12:00:01+00:00", "disk_busy_pct": 20.0},
+        ],
+    }
+    capabilities = {
+        "disk_busy_time": Capability.available(
+            "disk_busy_time", detail="Test supplied a verified disk busy-time signal.",
+        ),
+    }
+    assert unmet_requirements(
+        snapshot, (RULE_REQUIREMENTS["disk_bottleneck"],), capabilities,
+    ) == []
+
+
 def test_live_collector_has_only_the_four_known_requirement_gaps(live_snapshot) -> None:
     unmet = dict(unmet_requirements(live_snapshot, tuple(RULE_REQUIREMENTS.values())))
-    for rule in KNOWN_ISSUE_25_GAPS:
-        assert rule in unmet, _failure(rule, (), live_snapshot)
     unexpected = set(unmet) - set(KNOWN_ISSUE_25_GAPS)
     assert not unexpected, "; ".join(
         _failure(rule, unmet[rule], live_snapshot) for rule in sorted(unexpected)
@@ -143,7 +160,7 @@ def test_live_collector_has_only_the_four_known_requirement_gaps(live_snapshot) 
 
 
 @pytest.mark.parametrize("rule", KNOWN_ISSUE_25_GAPS)
-@pytest.mark.xfail(strict=False, reason="Known live requirement gap tracked by issue #25")
+@pytest.mark.xfail(strict=True, reason="Known live requirement gap tracked by issue #25")
 def test_known_live_gap_is_repaired_by_issue_25(rule: str, live_snapshot) -> None:
     missing = dict(unmet_requirements(live_snapshot, tuple(RULE_REQUIREMENTS.values()))).get(rule)
     assert missing is None, _failure(rule, missing or (), live_snapshot)

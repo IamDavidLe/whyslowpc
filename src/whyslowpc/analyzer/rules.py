@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from math import ceil, isfinite
+from math import isfinite
 from typing import Any
 
 from whyslowpc.core import Capability, RuleRequirement, RuleResult
@@ -361,7 +361,7 @@ def _metric_available(snapshot: Snapshot, path: str) -> bool:
     return any(_valid_metric(value) for value in _path_values(snapshot, path.split(".")))
 
 
-def _observation_duration(snapshot: Snapshot) -> float | None:
+def _observation_duration(snapshot: Snapshot) -> float:
     times: list[datetime] = []
     for sample in _samples(snapshot):
         value = sample.get("t")
@@ -393,19 +393,11 @@ def _requirement_status(
 ) -> tuple[tuple[str, ...], str | None]:
     missing: list[str] = []
     reasons: list[str] = []
-    interval = requirement.thresholds.get("sample_interval_s", 5.0)
-    expected_samples = (
-        ceil(requirement.min_observation_s / interval) + 1
-        if requirement.min_observation_s > 0 and interval > 0 else 1
-    )
     observed = _observation_duration(snapshot)
-    if requirement.min_observation_s and (
-        observed is None or observed < requirement.min_observation_s
-    ):
+    if requirement.min_observation_s and observed < requirement.min_observation_s:
         missing.append("observation_duration_s")
-        covered = 0.0 if observed is None else observed
         reasons.append(
-            f"The scan covered {covered:.1f} seconds; this check needs "
+            f"The scan covered {observed:.1f} seconds; this check needs "
             f"at least {requirement.min_observation_s:.1f} seconds."
         )
 
@@ -413,8 +405,9 @@ def _requirement_status(
         label = path.rsplit(".", 1)[-1]
         if path.startswith("samples."):
             valid, actual = _sample_metric_coverage(snapshot, path)
-            denominator = max(actual, expected_samples)
-            coverage = valid / denominator
+            # Duration and coverage are independent facts. A short scan can
+            # still collect a metric for every sample it actually has.
+            coverage = valid / actual
             if coverage < requirement.min_sample_coverage:
                 missing.append(label)
                 reasons.append(f"Required measurement {label} is unavailable or too sparse.")

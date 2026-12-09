@@ -154,6 +154,16 @@ def test_known_live_gaps_return_specific_not_checked_results() -> None:
     assert "disk_busy_pct" in results["disk_bottleneck"].missing_metrics
 
 
+def test_short_runaway_scan_reports_only_its_short_observation_window() -> None:
+    short = snapshot("runaway_process")
+    short["samples"] = short["samples"][:2]
+    for index, sample in enumerate(short["samples"]):
+        sample["t"] = f"2026-12-08T12:00:0{index}+00:00"
+    result = {item.rule: item for item in analyze_results(short)}["runaway_process"]
+    assert result.outcome == "not_checked"
+    assert result.missing_metrics == ("observation_duration_s",)
+
+
 def test_capability_set_is_injected_without_platform_probes() -> None:
     fixture = snapshot("disk_bottleneck")
     absent = {result.rule: result for result in analyze_results(fixture)}
