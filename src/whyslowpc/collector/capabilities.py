@@ -71,7 +71,10 @@ def _cpu_frequency_is_dynamic() -> Capability:
 
 
 def _disk_busy_time() -> Capability:
-    counters = psutil.disk_io_counters()
+    probe = getattr(psutil, "disk_io_counters", None)
+    if not callable(probe):
+        return _missing("disk_busy_time", "psutil exposes no disk_io_counters probe")
+    counters = probe()
     if counters is None:
         return _missing("disk_busy_time", "psutil.disk_io_counters() returned no counters")
     busy_time = getattr(counters, "busy_time", None)
@@ -81,7 +84,10 @@ def _disk_busy_time() -> Capability:
 
 
 def _disk_io_time() -> Capability:
-    counters = psutil.disk_io_counters()
+    probe = getattr(psutil, "disk_io_counters", None)
+    if not callable(probe):
+        return _missing("disk_io_time", "psutil exposes no disk_io_counters probe")
+    counters = probe()
     if counters is None:
         return _missing("disk_io_time", "psutil.disk_io_counters() returned no counters")
     fields = ("read_time", "write_time")
@@ -92,9 +98,12 @@ def _disk_io_time() -> Capability:
 
 
 def _per_process_disk_io() -> Capability:
-    if not hasattr(psutil.Process, "io_counters"):
+    process_type = getattr(psutil, "Process", None)
+    probe = getattr(process_type, "io_counters", None)
+    if not callable(probe):
         return _missing("per_process_disk_io", "psutil.Process.io_counters is unavailable")
-    counters = psutil.Process().io_counters()
+    assert process_type is not None
+    counters = process_type().io_counters()
     if counters is None or not hasattr(counters, "write_bytes"):
         return _missing("per_process_disk_io", "process I/O probe returned no write_bytes counter")
     return Capability.available("per_process_disk_io", detail="psutil Process.io_counters returned write_bytes")
