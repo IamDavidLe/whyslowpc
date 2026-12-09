@@ -4,7 +4,10 @@ from pathlib import Path
 import pytest
 
 from whyslowpc.analyzer import friendly_name
-from whyslowpc.analyzer.rules import analyze, healthy_message
+from whyslowpc.analyzer.rules import RULE_REQUIREMENTS, RULES, healthy_message
+from whyslowpc.analyzer.rules import analyze as analyze_results
+from whyslowpc.analyzer.rules import analyze_findings as analyze
+from whyslowpc.core import Capability
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SNAPSHOT_FIXTURES = tuple(FIXTURES.glob("*.json"))
@@ -120,3 +123,45 @@ def test_severity_order() -> None:
     combined["power_mode"] = "battery_saver"
     combined["samples"][-1]["disk_free_pct"] = {"C:": 4.0}
     assert [finding.severity for finding in analyze(combined)] == ["critical", "warning", "info"]
+
+
+def test_result_engine_returns_one_explicit_outcome_per_rule() -> None:
+    results = analyze_results(snapshot("healthy"))
+    assert len(results) == len(RULES) == 9
+    assert {result.rule for result in results} == {rule.__name__ for rule in RULES}
+    assert set(RULE_REQUIREMENTS) == {rule.__name__ for rule in RULES}
+    assert all(result.requirement is RULE_REQUIREMENTS[result.rule] for result in results)
+    assert all(result.outcome in {"detected", "not_detected", "not_checked"}
+               for result in results)
+
+
+def test_known_live_gaps_return_specific_not_checked_results() -> None:
+    live_like = snapshot("healthy")
+    live_like["samples"] = live_like["samples"] * 6
+    for index, sample in enumerate(live_like["samples"]):
+        sample["t"] = f"2026-12-08T12:00:{index * 5:02d}+00:00"
+        sample["disk_busy_pct"] = None
+        for proc in sample.get("procs", []):
+            proc["net_bps"] = None
+    results = {result.rule: result for result in analyze_results(live_like)}
+    for rule in ("runaway_process", "network_hog", "disk_bottleneck", "thermal_throttling"):
+        assert results[rule].outcome == "not_checked"
+        assert results[rule].reason
+        assert results[rule].missing_metrics
+        assert results[rule].finding is None
+    assert "115.0 seconds" in results["runaway_process"].reason
+    assert "net_bps" in results["network_hog"].missing_metrics
+    assert "disk_busy_pct" in results["disk_bottleneck"].missing_metrics
+
+
+def test_capability_set_is_injected_without_platform_probes() -> None:
+    fixture = snapshot("disk_bottleneck")
+    absent = {result.rule: result for result in analyze_results(fixture)}
+    assert absent["disk_bottleneck"].outcome == "not_checked"
+    assert absent["disk_bottleneck"].missing_metrics == ("capability:disk_busy_time",)
+
+    capabilities = {"disk_busy_time": Capability.available(
+        "disk_busy_time", detail="Test supplied a verified disk busy-time signal.",
+    )}
+    present = {result.rule: result for result in analyze_results(fixture, capabilities)}
+    assert present["disk_bottleneck"].outcome == "detected"
