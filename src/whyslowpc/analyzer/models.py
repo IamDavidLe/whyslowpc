@@ -1,14 +1,10 @@
-"""A finding can be displayed by the CLI, notifications, or reports."""
+"""A finding can be displayed by the CLI, notifications, or reports.
 
-from dataclasses import dataclass
-from typing import Literal
+The definition now lives in :mod:`whyslowpc.core.evidence` so that one
+dataclass backs every layer. These names are re-exported for the existing
+callers, which keep importing from here unchanged.
+"""
 
-Severity = Literal["info", "warning", "critical"]
+from whyslowpc.core.evidence import Finding, Severity
 
-
-@dataclass(frozen=True)
-class Finding:
-    cause: str
-    severity: Severity
-    evidence: str
-    suggested_fix: str
+__all__ = ["Finding", "Severity"]
