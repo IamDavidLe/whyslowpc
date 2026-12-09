@@ -30,8 +30,9 @@ def _collect(duration_s: float) -> dict:
 
 def _results(snapshot: dict) -> list[dict]:
     from whyslowpc.analyzer import analyze_results
+    from whyslowpc.collector.capabilities import detect_capabilities
 
-    return [asdict(result) for result in analyze_results(snapshot)]
+    return [asdict(result) for result in analyze_results(snapshot, detect_capabilities())]
 
 
 def snapshot_payload(duration_s: float = 10.0) -> dict:

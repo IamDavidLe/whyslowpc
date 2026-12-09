@@ -23,6 +23,13 @@ def _collect_scan_snapshot() -> dict:
     return collect(duration_s=30.0, interval_s=5.0)
 
 
+def _analyze_snapshot(snapshot: dict) -> list:
+    """Inject observed capabilities; rules must never infer them from an OS name."""
+    from whyslowpc.collector.capabilities import detect_capabilities
+
+    return analyze_results(snapshot, detect_capabilities())
+
+
 def _debug(ctx: typer.Context) -> bool:
     return bool((ctx.obj or {}).get("debug", False))
 
@@ -51,7 +58,7 @@ def _scan(as_json: bool) -> None:
     else:
         with console.status("Checking your PC for 30 seconds…"):
             snapshot = _collect_scan_snapshot()
-    results = analyze_results(snapshot)
+    results = _analyze_snapshot(snapshot)
     findings = [result.finding for result in results if result.finding is not None]
     if as_json:
         from whyslowpc import report as report_module
@@ -170,7 +177,7 @@ def report(
     console = Console()
     with console.status("Checking your PC for 30 seconds…"):
         snapshot = _collect_scan_snapshot()
-    results = analyze_results(snapshot)
+    results = _analyze_snapshot(snapshot)
     findings = [result.finding for result in results if result.finding is not None]
 
     ai_text: str | None = None

@@ -34,8 +34,9 @@ def _findings(snapshot: dict) -> list[dict]:
 
 def _rule_outcomes(snapshot: dict) -> list[dict]:
     from whyslowpc.analyzer import analyze_results
+    from whyslowpc.collector.capabilities import detect_capabilities
 
-    return [asdict(result) for result in analyze_results(snapshot)]
+    return [asdict(result) for result in analyze_results(snapshot, detect_capabilities())]
 
 
 def _with_rule_outcomes(snapshot: dict, outcomes: list[dict]) -> dict:
