@@ -236,3 +236,25 @@ def test_invalid_setting_types_use_defaults(tmp_path: Path) -> None:
     assert load(path) == Settings()
     path.write_text('daily_ai_call_cap = "12"\n', encoding="utf-8")
     assert load(path).daily_ai_call_cap == 12
+
+
+def test_startup_item_source_is_a_label_not_a_path() -> None:
+    """report.payload() publishes the raw snapshot in --json, so a home path here
+    would expose the account name. windows.py has always stored a label."""
+    from whyslowpc.collector import collect
+
+    for item in collect(duration_s=1.0, interval_s=1.0)["startup_items"]:
+        source = str(item["source"])
+        assert "/" not in source and "\\" not in source, source
+
+
+def test_probe_labels_carry_no_pids_paths_or_volume_names() -> None:
+    """Probe labels render in the HTML report and the JSON payload."""
+    import re
+
+    from whyslowpc.collector import collect
+
+    for error in collect(duration_s=2.0, interval_s=1.0)["errors"]:
+        probe = str(error["probe"])
+        assert "/" not in probe and "\\" not in probe, probe
+        assert not re.search(r":\d", probe), f"ordinals must be '#n', not a bare id: {probe}"

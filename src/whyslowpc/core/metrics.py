@@ -9,8 +9,10 @@ healthy computer. See notes/architecture-rule.md section 5.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from math import isfinite
+from types import MappingProxyType
 from typing import Literal
 
 MetricStatus = Literal["ok", "unavailable", "invalid"]
@@ -38,9 +40,19 @@ class Measurement:
     value: float | None = None
     reason: str | None = None
     provenance: Provenance = "measured"
-    metadata: dict[str, str] = field(default_factory=dict)
+    metadata: Mapping[str, str] = field(default_factory=dict)
+
+    def __hash__(self) -> int:
+        # frozen=True alone cannot hash or protect a mapping field: the generated
+        # __hash__ hashes every field and raises on the dict, and the dict stays
+        # mutable through the proxy-free reference. __post_init__ copies it behind
+        # a MappingProxyType and this hashes its sorted items instead.
+        return hash((self.name, self.unit, self.source, self.scope, self.collected_at,
+                     self.status, self.value, self.reason, self.provenance,
+                     tuple(sorted(self.metadata.items()))))
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
         for label, text in (("name", self.name), ("unit", self.unit),
                             ("source", self.source), ("scope", self.scope),
                             ("collected_at", self.collected_at)):
