@@ -6,13 +6,6 @@ from whyslowpc.collector import capabilities
 from whyslowpc.core import Capability
 
 
-@pytest.fixture(autouse=True)
-def clear_capability_cache():
-    capabilities.detect_capabilities.cache_clear()
-    yield
-    capabilities.detect_capabilities.cache_clear()
-
-
 def test_apple_static_frequency_is_verified_unsupported(monkeypatch):
     monkeypatch.setattr(capabilities.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(capabilities.psutil, "cpu_freq", lambda: NS(current=3204, max=3204),
@@ -54,7 +47,7 @@ def test_absent_process_io_is_verified_unsupported(monkeypatch):
 
 @pytest.mark.parametrize("probe", [
     "_cpu_frequency_is_dynamic", "_disk_busy_time", "_disk_io_time", "_per_process_disk_io",
-    "_per_process_network", "_cpu_temperature", "_thermal_throttle_counter",
+    "_cpu_temperature", "_thermal_throttle_counter", "_thermal_speed_limit",
 ])
 def test_probe_failure_isolated(monkeypatch, probe):
     monkeypatch.setattr(capabilities, probe, lambda: (_ for _ in ()).throw(PermissionError("denied")))
@@ -63,7 +56,7 @@ def test_probe_failure_isolated(monkeypatch, probe):
     assert "PermissionError" in result.detail
 
 
-def test_results_are_cached(monkeypatch):
+def test_results_are_fresh_when_conditions_change(monkeypatch):
     calls = 0
 
     def frequency():
@@ -74,10 +67,10 @@ def test_results_are_cached(monkeypatch):
     monkeypatch.setattr(capabilities.psutil, "cpu_freq", frequency, raising=False)
     capabilities.detect_capabilities()
     capabilities.detect_capabilities()
-    assert calls == 1
+    assert calls == 2
 
 
-def test_native_probe_uses_timeout_and_no_shell(monkeypatch):
+def test_optional_native_network_probe_uses_longer_timeout_and_no_shell(monkeypatch):
     seen = {}
     monkeypatch.setattr(capabilities.platform, "system", lambda: "Darwin")
 
@@ -86,10 +79,52 @@ def test_native_probe_uses_timeout_and_no_shell(monkeypatch):
         return NS(stdout="Safari.123,1,2\n")
 
     monkeypatch.setattr(capabilities.subprocess, "run", run)
-    assert capabilities._per_process_network().usable
+    assert capabilities.probe_per_process_network().usable
     assert seen["args"] == ["nettop", "-P", "-L", "1", "-x", "-J", "bytes_in,bytes_out"]
-    assert seen["timeout"] == 2
+    assert seen["timeout"] == 7
     assert "shell" not in seen
+
+
+def test_default_network_capability_is_unverified_without_running_nettop(monkeypatch):
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Darwin")
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("default detector must not invoke nettop")
+
+    monkeypatch.setattr(capabilities.subprocess, "run", must_not_run)
+    result = capabilities.detect_capabilities()["per_process_network"]
+    assert not result.verified and not result.supported
+    assert "not probed" in result.detail
+
+
+def test_results_are_immutable(monkeypatch):
+    monkeypatch.setattr(capabilities.psutil, "cpu_freq", lambda: NS(current=1200, max=2400), raising=False)
+    results = capabilities.detect_capabilities()
+    with pytest.raises((AttributeError, TypeError)):
+        results.clear()  # type: ignore[attr-defined]
+
+
+def test_non_darwin_equal_frequency_is_unverified(monkeypatch):
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(capabilities.psutil, "cpu_freq", lambda: NS(current=3204, max=3204), raising=False)
+    result = capabilities._cpu_frequency_is_dynamic()
+    assert not result.verified and not result.supported
+
+
+def test_power_mode_capability_uses_current_battery_state(monkeypatch):
+    monkeypatch.setattr(capabilities.psutil, "sensors_battery", lambda: NS(power_plugged=True), raising=False)
+    assert capabilities._power_mode().usable
+
+
+def test_macos_speed_limit_is_not_a_throttle_counter(monkeypatch):
+    monkeypatch.setattr(capabilities.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        capabilities.subprocess,
+        "run",
+        lambda *args, **kwargs: NS(stdout="CPU_Speed_Limit = 75\n"),
+    )
+    assert not capabilities._thermal_throttle_counter().supported
+    assert capabilities._thermal_speed_limit().usable
 
 
 @pytest.mark.skipif(capabilities.platform.system() != "Darwin", reason="macOS hardware probe")

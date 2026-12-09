@@ -1,23 +1,26 @@
 """Capability detection from observed probe behaviour.
 
-The detector is deliberately separate from sampling.  Capabilities tend to
-change slowly, so probing them once per process avoids extra work in each
-five-second collection tick.
+The detector is deliberately separate from sampling.  Essential probes are
+cheap enough to re-check on demand: permissions, power state, and attached
+hardware can change while the background watcher is running.  Expensive
+optional probes are explicitly requested rather than included here.
 """
 
 from __future__ import annotations
 
 import platform
 import subprocess
-from collections.abc import Callable
-from functools import lru_cache
+from collections.abc import Callable, Mapping
 from math import isfinite
+from pathlib import Path
+from types import MappingProxyType
 
 import psutil
 
 from whyslowpc.core import Capability
 
 _TIMEOUT_S = 2
+_OPTIONAL_NETWORK_TIMEOUT_S = 7
 
 
 def _missing(identifier: str, detail: str) -> Capability:
@@ -51,9 +54,9 @@ def _cpu_frequency_is_dynamic() -> Capability:
             "Apple Silicon psutil.cpu_freq() current equals max; response is static and not meaningful",
         )
     if current == maximum:
-        return _missing(
+        return Capability.unverified(
             "cpu_frequency_is_dynamic",
-            "one probe returned current MHz equal to max MHz; dynamic scaling was not verified",
+            detail="one probe returned current MHz equal to max MHz; dynamic scaling was not verified",
         )
     return Capability.available(
         "cpu_frequency_is_dynamic",
@@ -91,7 +94,13 @@ def _per_process_disk_io() -> Capability:
     return Capability.available("per_process_disk_io", detail="psutil Process.io_counters returned write_bytes")
 
 
-def _per_process_network() -> Capability:
+def probe_per_process_network() -> Capability:
+    """Run the expensive optional macOS network-attribution probe.
+
+    ``nettop`` waits for a complete sampling interval and takes about five
+    seconds on Apple Silicon macOS 25.6, so it must never run during default
+    capability detection.
+    """
     if platform.system() != "Darwin":
         return _missing("per_process_network", "no unprivileged per-process network probe is implemented")
     result = subprocess.run(
@@ -99,13 +108,20 @@ def _per_process_network() -> Capability:
         capture_output=True,
         text=True,
         check=True,
-        timeout=_TIMEOUT_S,
+        timeout=_OPTIONAL_NETWORK_TIMEOUT_S,
     )
     if not any("," in line and "." in line.split(",", 1)[0] for line in result.stdout.splitlines()):
         return _missing("per_process_network", "nettop returned no name.pid,bytes_in,bytes_out rows")
     return Capability.available(
         "per_process_network",
         detail="unprivileged nettop returned per-process byte-counter rows",
+    )
+
+
+def _per_process_network_not_probed() -> Capability:
+    return Capability.unverified(
+        "per_process_network",
+        detail="not probed by default because macOS nettop takes about 5 seconds; request the optional probe",
     )
 
 
@@ -122,15 +138,40 @@ def _cpu_temperature() -> Capability:
 
 
 def _thermal_throttle_counter() -> Capability:
+    if platform.system() != "Linux":
+        return _missing("thermal_throttle_counter", "no validated monotonic thermal throttle counter is implemented")
+    counter_paths = Path("/sys/devices/system/cpu").glob(
+        "cpu*/thermal_throttle/core_throttle_count"
+    )
+    counters = []
+    for path in counter_paths:
+        try:
+            value = int(path.read_text().strip())
+        except (OSError, ValueError):
+            continue
+        if value >= 0:
+            counters.append(value)
+    if not counters:
+        return _missing(
+            "thermal_throttle_counter",
+            "Linux exposed no readable non-negative core_throttle_count counters",
+        )
+    return Capability.available(
+        "thermal_throttle_counter",
+        detail="Linux exposed monotonic core_throttle_count counter(s)",
+    )
+
+
+def _thermal_speed_limit() -> Capability:
     if platform.system() != "Darwin":
-        return _missing("thermal_throttle_counter", "no validated thermal throttle counter is implemented")
+        return _missing("thermal_speed_limit", "no validated thermal speed-limit percentage is implemented")
     result = subprocess.run(["pmset", "-g", "therm"], capture_output=True, text=True,
                             check=True, timeout=_TIMEOUT_S)
     if "CPU_Speed_Limit" not in result.stdout:
-        return _missing("thermal_throttle_counter", "pmset -g therm returned no CPU_Speed_Limit")
+        return _missing("thermal_speed_limit", "pmset -g therm returned no CPU_Speed_Limit")
     return Capability.available(
-        "thermal_throttle_counter",
-        detail="pmset -g therm returned CPU_Speed_Limit; validate under sustained load before use",
+        "thermal_speed_limit",
+        detail="pmset -g therm returned CPU_Speed_Limit percentage; not a throttle counter",
     )
 
 
@@ -144,25 +185,41 @@ def _platform_adapter(identifier: str, function_name: str) -> Capability:
         if not isinstance(value, list):
             return _missing(identifier, "startup adapter did not return a list")
         return Capability.available(identifier, detail="startup adapter returned a list")
-    if value == "unknown":
-        return _missing(identifier, "power-mode adapter reported unknown")
-    if value not in {"ac", "battery", "battery_saver"}:
-        return _missing(identifier, "power-mode adapter returned an invalid state")
-    return Capability.available(identifier, detail=f"power-mode adapter returned {value}")
+    raise AssertionError(f"unsupported platform adapter capability: {identifier}")
 
 
-@lru_cache(maxsize=1)
-def detect_capabilities() -> dict[str, Capability]:
-    """Return process-lifetime cached capability evidence for known metrics."""
+def _power_mode() -> Capability:
+    probe = getattr(psutil, "sensors_battery", None)
+    if not callable(probe):
+        return _missing("power_mode", "psutil exposes no sensors_battery probe")
+    battery = probe()
+    if battery is None:
+        return _missing("power_mode", "psutil.sensors_battery() returned no battery state")
+    plugged = getattr(battery, "power_plugged", None)
+    if not isinstance(plugged, bool):
+        return _missing("power_mode", "psutil battery state exposed no boolean power_plugged value")
+    return Capability.available(
+        "power_mode",
+        detail="psutil.sensors_battery() returned a current AC/battery state",
+    )
+
+
+def detect_capabilities() -> Mapping[str, Capability]:
+    """Return fresh immutable capability evidence for essential metrics.
+
+    Availability can change as a laptop is plugged in or hardware permissions
+    change, so callers must not receive process-lifetime cached results.
+    """
     probes: tuple[tuple[str, Callable[[], Capability]], ...] = (
         ("cpu_frequency_is_dynamic", _cpu_frequency_is_dynamic),
         ("disk_busy_time", _disk_busy_time),
         ("disk_io_time", _disk_io_time),
         ("per_process_disk_io", _per_process_disk_io),
-        ("per_process_network", _per_process_network),
+        ("per_process_network", _per_process_network_not_probed),
         ("cpu_temperature", _cpu_temperature),
         ("thermal_throttle_counter", _thermal_throttle_counter),
+        ("thermal_speed_limit", _thermal_speed_limit),
         ("startup_items", lambda: _platform_adapter("startup_items", "startup_items")),
-        ("power_mode", lambda: _platform_adapter("power_mode", "power_mode")),
+        ("power_mode", _power_mode),
     )
-    return {identifier: _probe(identifier, probe) for identifier, probe in probes}
+    return MappingProxyType({identifier: _probe(identifier, probe) for identifier, probe in probes})
