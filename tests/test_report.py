@@ -84,7 +84,7 @@ def test_json_payload_shape_is_documented_and_stable() -> None:
     assert data["healthy"] is False
     assert data["findings"][0]["severity"] == "critical"
     assert data["ai_diagnosis"] == "AI says so."
-    assert data["snapshot"]["last_10_min"]["ram_latest_pct"] == 94.0
+    assert data["snapshot"]["samples"][0]["ram_pct"] == 94.0
     assert "C:" not in json.dumps(data)
 
 
@@ -117,11 +117,26 @@ def test_reports_surface_scrubbed_not_checked_results_in_every_format() -> None:
         assert "alice" not in rendered
     for private_detail in ("/Users/alice/private", "alice", "4242", "--token", "secret"):
         assert private_detail not in json.dumps(data)
+    process = data["snapshot"]["samples"][0]["procs"][0]
+    assert process["process_ref"] == "process-1"
+    assert "pid" not in process
+    assert data["snapshot"]["system_mount"] == "system"
+    assert set(data["snapshot"]["errors"][0]) == {"probe"}
     assert data["healthy"] is False
     assert data["not_checked"] == [{
         "rule": "disk_bottleneck", "reason": "[private details removed]",
         "missing_metrics": ["disk_busy_pct"],
     }]
+
+
+def test_json_process_references_stay_stable_without_exposing_pids() -> None:
+    snapshot = json.loads(json.dumps(SNAPSHOT))
+    snapshot["samples"].append(json.loads(json.dumps(snapshot["samples"][0])))
+    snapshot["samples"][1]["procs"][0]["pid"] = 1
+    data = report.payload(snapshot, [])
+    refs = [sample["procs"][0]["process_ref"] for sample in data["snapshot"]["samples"]]
+    assert refs == ["process-1", "process-1"]
+    assert '"pid"' not in json.dumps(data["snapshot"])
 
 
 def test_ai_section_appears_only_when_text_is_present() -> None:

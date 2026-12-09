@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
@@ -113,6 +114,97 @@ def _data_quality(snapshot: dict) -> dict:
     return {"samples_collected": len(samples), "unavailable_probes": _safe_errors(snapshot)}
 
 
+def _safe_label(value: object, fallback: str) -> str:
+    """Keep ordinary app/platform labels, never paths or command-line text."""
+    if not isinstance(value, str):
+        return fallback
+    label = " ".join(value.split())
+    if (not label or "/" in label or "\\" in label or "--" in label
+            or not re.fullmatch(r"[A-Za-z0-9 ._+()-]+", label)):
+        return fallback
+    return label[:80]
+
+
+def _public_snapshot(snapshot: dict) -> dict:
+    """Serialize useful measurements without machine identifiers.
+
+    PIDs and mount points stay in the collector's private snapshot, where rules
+    may use them. This report projection uses stable, per-payload references.
+    """
+    mount_refs: dict[str, str] = {}
+    process_refs: dict[int, str] = {}
+    next_mount = 1
+    next_process = 1
+    system_mount = snapshot.get("system_mount")
+
+    def mount_ref(mount: object) -> str:
+        nonlocal next_mount
+        if isinstance(mount, str) and mount == system_mount:
+            return "system"
+        key = mount if isinstance(mount, str) else "unknown"
+        if key not in mount_refs:
+            mount_refs[key] = f"disk-{next_mount}"
+            next_mount += 1
+        return mount_refs[key]
+
+    def process_ref(process: dict) -> str:
+        nonlocal next_process
+        pid = process.get("pid")
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            if pid not in process_refs:
+                process_refs[pid] = f"process-{next_process}"
+                next_process += 1
+            return process_refs[pid]
+        reference = f"process-{next_process}"
+        next_process += 1
+        return reference
+
+    def disk_map(value: object) -> dict[str, float]:
+        if not isinstance(value, dict):
+            return {}
+        return {
+            mount_ref(mount): number for mount, raw in value.items()
+            if (number := _number(raw)) is not None
+        }
+
+    public_samples: list[dict] = []
+    for sample in snapshot.get("samples", []):
+        if not isinstance(sample, dict):
+            continue
+        public_sample = {
+            key: value for key, value in sample.items()
+            if key not in {"pid", "procs", "disk_free_pct", "disk_free_gb"}
+        }
+        public_sample["disk_free_pct"] = disk_map(sample.get("disk_free_pct"))
+        public_sample["disk_free_gb"] = disk_map(sample.get("disk_free_gb"))
+        processes = sample.get("procs")
+        public_sample["procs"] = [
+            {
+                "process_ref": process_ref(process),
+                "name": _safe_label(process.get("name"), "unidentified app"),
+                **{key: value for key, value in process.items()
+                   if key not in {"pid", "name"}},
+            }
+            for process in processes if isinstance(process, dict)
+        ] if isinstance(processes, list) else []
+        public_samples.append(public_sample)
+
+    return {
+        "os": _safe_label(snapshot.get("os"), "unknown"),
+        "cpu_model": _safe_label(snapshot.get("cpu_model"), "unknown"),
+        "cpu_cores": snapshot.get("cpu_cores"),
+        "ram_gb": snapshot.get("ram_gb"),
+        "uptime_days": snapshot.get("uptime_days"),
+        "power_mode": snapshot.get("power_mode"),
+        "net_link_mbps": snapshot.get("net_link_mbps"),
+        "system_mount": "system" if isinstance(system_mount, str) else None,
+        "samples": public_samples,
+        "startup_item_count": len(snapshot.get("startup_items", []))
+        if isinstance(snapshot.get("startup_items"), list) else None,
+        "errors": [{"probe": label} for label in _safe_errors(snapshot)],
+    }
+
+
 def payload(
     snapshot: dict, findings: list[Finding], ai_diagnosis: str | None = None,
     results: list[RuleResult] | None = None,
@@ -132,7 +224,7 @@ def payload(
         "observation_duration_s": evaluation["observation_duration_s"],
         "data_quality": _data_quality(snapshot),
         "ai_diagnosis": ai_diagnosis,
-        "snapshot": compact_summary(snapshot, []),
+        "snapshot": _public_snapshot(snapshot),
     }
 
 
