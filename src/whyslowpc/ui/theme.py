@@ -40,6 +40,20 @@ PALETTE: Final[dict[str, str]] = {
 #: different user action, and neither of them is "healthy".
 Status = Literal["healthy", "warning", "critical", "not_checked", "failed", "ai", "info"]
 
+#: Concrete styles, not Rich theme names. Textual renders Rich renderables
+#: with its own console, which has no knowledge of RICH_THEME, so a style of
+#: "muted" raises MissingStyle at layout time and takes the dashboard down.
+#: Every renderer therefore emits a real colour.
+STYLE: Final[dict[str, str]] = {
+    "heading": f"bold {PRIMARY}",
+    "primary": f"bold {PRIMARY}",
+    "muted": MUTED,
+    "healthy": HEALTHY,
+    "warning": WARNING,
+    "critical": f"bold {CRITICAL}",
+    "ai": AI,
+}
+
 _STATUS_STYLE: Final[dict[str, str]] = {
     "healthy": "healthy",
     "warning": "warning",
@@ -77,8 +91,8 @@ def build_console(**kwargs: object) -> Console:
 
 
 def style_for(status: Status) -> str:
-    """Semantic status -> theme style name."""
-    return _STATUS_STYLE[status]
+    """Semantic status -> a concrete style string usable by Rich and Textual."""
+    return STYLE[_STATUS_STYLE[status]]
 
 
 @dataclass(frozen=True)

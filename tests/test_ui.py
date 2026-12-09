@@ -148,3 +148,35 @@ def test_dashboard_renders_without_a_tty_and_never_probes_on_redraw() -> None:
             assert before >= 1, "the dashboard must have read the sampler at least once"
 
     asyncio.run(drive())
+
+
+def test_renderers_emit_concrete_colours_not_rich_theme_names() -> None:
+    """Textual renders Rich renderables with its own console, which knows
+    nothing of RICH_THEME. A style of "muted" therefore raised MissingStyle at
+    layout time and took the whole dashboard down, while the suite stayed green
+    because a themed Console resolved the same name happily.
+
+    So this renders through a console with NO theme, which is what Textual
+    effectively does. Every styled fragment must carry a real colour.
+    """
+    from rich.console import Console
+
+    from whyslowpc.ui.theme import Gauge, style_for
+
+    snapshot = {
+        "samples": [{"cpu_pct": 95.0, "ram_pct": 80.0, "swap_used_gb": 5.6,
+                     "t": "2026-01-01T00:00:00+00:00",
+                     "procs": [{"pid": 1, "name": "python", "cpu_pct": 52.1, "ram_gb": 3.1}]}],
+        "errors": [{"probe": "temperature", "reason": "unavailable"}],
+    }
+    view = build_view(snapshot)
+    bare = Console(force_terminal=True, width=100)  # deliberately no theme
+    for renderable in (render.header(view, "9.9.9"), render.health_summary(view),
+                       render.cpu_history(view), render.processes(view),
+                       render.limits(view), render.ai_panel(None),
+                       render.gauges((Gauge("DISK", None),))):
+        with bare.capture():
+            bare.print(renderable)  # raises MissingStyle if a theme name leaks
+
+    for status in ("healthy", "warning", "critical", "not_checked", "failed", "ai", "info"):
+        assert "#" in style_for(status), f"{status} must resolve to a real colour"

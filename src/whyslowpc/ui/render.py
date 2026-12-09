@@ -14,14 +14,14 @@ from rich.text import Text
 
 from whyslowpc.ui.model import HealthView
 from whyslowpc.ui.safe import rich_text
-from whyslowpc.ui.theme import Gauge, style_for
+from whyslowpc.ui.theme import STYLE, Gauge, style_for
 
 _SPARK = "▁▂▃▄▅▆▇█"
 
 
 def header(view: HealthView, version: str) -> RenderableType:
-    title = Text(f"WHYSLOWPC v{version}", style="heading")
-    refresh = Text(f"{view.platform_line} · Refresh: 2s", style="muted")
+    title = Text(f"WHYSLOWPC v{version}", style=STYLE["heading"])
+    refresh = Text(f"{view.platform_line} · Refresh: 2s", style=STYLE["muted"])
     return Group(title, refresh)
 
 
@@ -31,7 +31,7 @@ def health_summary(view: HealthView) -> RenderableType:
         state = Text("! ", style=style_for(view.state_status)) + state
     alerts = Text(
         f"{view.alert_count} active alert" + ("" if view.alert_count == 1 else "s"),
-        style="muted",
+        style=STYLE["muted"],
     )
     line = Table.grid(expand=True)
     line.add_column(justify="left")
@@ -48,7 +48,7 @@ def gauges(items: tuple[Gauge, ...], width: int = 24) -> RenderableType:
     for gauge in items:
         label, bar, reading = gauge.render_text(width)
         style = style_for(gauge.status)
-        table.add_row(Text(label, style="muted"), Text(bar, style=style), Text(reading, style=style))
+        table.add_row(Text(label, style=STYLE["muted"]), Text(bar, style=style), Text(reading, style=style))
     return table
 
 
@@ -58,22 +58,23 @@ def cpu_history(view: HealthView, width: int = 48) -> RenderableType:
     notes/ui.md forbids implying a 60-second history when fewer samples exist,
     so the label comes from the sample count and never from a constant.
     """
-    title = Text(view.history_label, style="muted")
+    title = Text(view.history_label, style=STYLE["muted"])
     if not view.cpu_history:
-        return Group(title, Text("not checked", style="muted"))
+        return Group(title, Text("not checked", style=STYLE["muted"]))
     points = view.cpu_history[-width:]
     spark = "".join(_SPARK[min(len(_SPARK) - 1, int(p / 100 * (len(_SPARK) - 1)))] for p in points)
     peak = max(points)
-    style = "critical" if peak >= 90 else "warning" if peak >= 75 else "healthy"
+    level = "critical" if peak >= 90 else "warning" if peak >= 75 else "healthy"
+    style = STYLE[level]
     return Group(title, Text(spark, style=style))
 
 
 def processes(view: HealthView) -> RenderableType:
     """TOP PROCESSES. No PID column: notes/ui.md forbids it outright."""
-    title = Text("TOP PROCESSES", style="heading")
+    title = Text("TOP PROCESSES", style=STYLE["heading"])
     if not view.processes:
-        return Group(title, Text("not checked", style="muted"))
-    table = Table(expand=False, pad_edge=False, box=None, header_style="muted")
+        return Group(title, Text("not checked", style=STYLE["muted"]))
+    table = Table(expand=False, pad_edge=False, box=None, header_style=STYLE["muted"])
     table.add_column("#", width=3, justify="right")
     table.add_column("PROCESS", width=26)
     table.add_column("CPU%", width=7, justify="right")
@@ -82,7 +83,7 @@ def processes(view: HealthView) -> RenderableType:
         cpu = row.get("cpu_pct")
         ram = row.get("ram_gb")
         table.add_row(
-            Text(str(row["rank"]), style="muted"),
+            Text(str(row["rank"]), style=STYLE["muted"]),
             rich_text(row["name"]),
             Text(f"{cpu:.1f}" if isinstance(cpu, (int, float)) else "—"),
             Text(f"{ram:.1f}G" if isinstance(ram, (int, float)) else "—"),
@@ -96,28 +97,28 @@ def limits(view: HealthView) -> RenderableType:
     The wording of each reason belongs to the rule engine (#24); this only
     renders it, so the two cannot drift apart.
     """
-    title = Text("WHAT COULD NOT BE CHECKED ON THIS COMPUTER", style="heading")
+    title = Text("WHAT COULD NOT BE CHECKED ON THIS COMPUTER", style=STYLE["heading"])
     if view.sample_count == 0:
         # Claiming everything was checked when nothing was collected is exactly
         # the "missing data becomes healthy" failure notes/ui.md forbids.
         return Group(title, Text("No measurements were collected, so nothing could be checked.",
-                                 style="warning"))
+                                 style=STYLE["warning"]))
     if not view.not_checked and not view.failures:
-        return Group(title, Text("Everything available on this computer was checked.", style="muted"))
+        return Group(title, Text("Everything available on this computer was checked.", style=STYLE["muted"]))
     body: list[RenderableType] = []
     for rule, reason in view.not_checked:
-        body.append(Text(f"  {rule}: ", style="muted") + Text(reason or "no reason given", style="muted"))
+        body.append(Text(f"  {rule}: ", style=STYLE["muted"]) + Text(reason or "no reason given", style=STYLE["muted"]))
     for failure in view.failures:
-        body.append(Text(f"  probe failed — {failure}", style="warning"))
+        body.append(Text(f"  probe failed — {failure}", style=STYLE["warning"]))
     return Group(title, *body)
 
 
 def ai_panel(insight: str | None) -> RenderableType:
     """notes/ui.md: never invent an AI conclusion."""
-    title = Text("✦ AI INSIGHT", style="ai")
+    title = Text("✦ AI INSIGHT", style=STYLE["ai"])
     if not insight:
         return Group(title, Text(
             "AI analysis is not configured. Run 'whyslowpc config' to enable it, "
             "or 'whyslowpc diagnose' for the evidence-based local diagnosis.",
-            style="muted"))
-    return Group(title, Text(insight, style="warning"))
+            style=STYLE["muted"]))
+    return Group(title, Text(insight, style=STYLE["warning"]))
