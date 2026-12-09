@@ -24,6 +24,7 @@ dev = ["pytest", "ruff", "mypy"]
 
 [project.scripts]
 whyslowpc = "whyslowpc.cli:app"
+whyslowpc-mcp = "whyslowpc.mcp_server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/whyslowpc"]
