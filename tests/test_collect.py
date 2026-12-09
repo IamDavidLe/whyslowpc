@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import pytest
 from typer.testing import CliRunner
 
 from whyslowpc.cli import app
@@ -111,6 +112,22 @@ def test_failed_probes_are_recorded(monkeypatch) -> None:
     assert snapshot["samples"]
     assert snapshot["errors"]
     assert all(set(error) == {"probe", "reason"} for error in snapshot["errors"])
+
+
+def test_measurement_accessors_preserve_unavailable_status(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+
+    monkeypatch.setattr(module.psutil, "cpu_percent",
+                        lambda **kwargs: (_ for _ in ()).throw(PermissionError("denied")))
+    sampler = Sampler(window=2)
+    legacy = sampler.sample()
+    metric = sampler.latest_measurements["cpu_pct"]
+    assert legacy["cpu_pct"] == 0.0
+    assert metric.status == "unavailable"
+    assert metric.value is None
+    assert len(sampler.measurement_history) == len(sampler.samples) == 1
+    with pytest.raises(TypeError):
+        sampler.latest_measurements["cpu_pct"] = metric  # type: ignore[index]
 
 
 def test_legacy_projection_is_lossy_until_issue_24() -> None:
