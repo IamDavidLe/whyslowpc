@@ -82,10 +82,8 @@ def main(ctx: typer.Context,
             run_dashboard(__version__)
 
 
-
 @app.command(help="Show a quick, one-shot overview of this computer's resource use.")
-def status(ctx: typer.Context,
-           seconds: float = typer.Option(6.0, "--seconds", help="How long to observe.")) -> None:
+def status(seconds: float = typer.Option(6.0, "--seconds", help="How long to observe.")) -> None:
     """The non-interactive counterpart to the dashboard.
 
     Same view model, same renderers, so the two can never disagree about what

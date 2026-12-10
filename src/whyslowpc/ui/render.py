@@ -121,17 +121,6 @@ def limits(view: HealthView) -> RenderableType:
     return Group(title, *body)
 
 
-def ai_panel(insight: str | None) -> RenderableType:
-    """notes/ui.md: never invent an AI conclusion."""
-    title = Text("✦ AI INSIGHT", style=STYLE["ai"])
-    if not insight:
-        return Group(title, Text(
-            "AI analysis is not configured. Run 'whyslowpc config' to enable it, "
-            "or 'whyslowpc diagnose' for the evidence-based local diagnosis.",
-            style=STYLE["muted"]))
-    return Group(title, Text(insight, style=STYLE["warning"]))
-
-
 def selection(choice: Selection | None) -> RenderableType:
     """What the user has selected, or how to select something."""
     title = Text("SELECTED PROCESS", style=STYLE["heading"])

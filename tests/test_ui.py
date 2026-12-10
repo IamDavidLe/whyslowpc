@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from whyslowpc.collector import sampler as sampler_module
 from whyslowpc.ui import render
 from whyslowpc.ui.model import build_view
 from whyslowpc.ui.safe import process_label, safe_name
@@ -111,14 +112,6 @@ def test_history_label_reports_the_window_actually_observed() -> None:
     assert "LAST 0s" in build_view({"samples": [], "errors": []}).history_label
 
 
-# --- AI ---------------------------------------------------------------------
-
-def test_ai_panel_never_invents_a_conclusion_when_unconfigured() -> None:
-    text = _plain(render.ai_panel(None))
-    assert "not configured" in text
-    assert "diagnose" in text
-
-
 # --- dashboard --------------------------------------------------------------
 
 def test_dashboard_renders_without_a_tty_and_never_probes_on_redraw() -> None:
@@ -173,7 +166,8 @@ def test_renderers_emit_concrete_colours_not_rich_theme_names() -> None:
     bare = Console(force_terminal=True, width=100)  # deliberately no theme
     for renderable in (render.header(view, "9.9.9"), render.health_summary(view),
                        render.cpu_history(view), render.processes(view),
-                       render.limits(view), render.ai_panel(None),
+                       render.limits(view), render.selection(None),
+                       render.conversation((("you", "why?"), ("ai", "because"))),
                        render.gauges((Gauge("DISK", None),))):
         with bare.capture():
             bare.print(renderable)  # raises MissingStyle if a theme name leaks
@@ -384,3 +378,102 @@ def test_every_tab_in_the_registry_exists_in_the_dashboard() -> None:
                 assert tabs.active == spec.id
 
     asyncio.run(drive())
+
+
+def test_every_probe_the_view_model_watches_is_one_the_collector_really_emits() -> None:
+    """A mapping key that matches no probe name silently disables the check.
+
+    `_PROBE_FOR_METRIC` is how a metric is marked unmeasured: it looks the
+    probe up in the collector's error list rather than guessing from the
+    value. `disk_busy_pct` pointed at "disk_io" while the sampler labels that
+    probe "disk_busy", so for disk the lookup could never match. Nothing was
+    visibly wrong only because a failed disk probe also leaves the key absent
+    — a stale value carried forward would have been published as a live
+    reading, which is the one failure this project exists to prevent.
+    """
+    import re
+    from pathlib import Path
+
+    from whyslowpc.ui.model import _PROBE_FOR_METRIC
+
+    source = Path(sampler_module.__file__).read_text(encoding="utf-8")
+    emitted = set(re.findall(r'_try\(errors, "([a-z_]+)"', source))
+    emitted |= set(re.findall(r'"probe": "([a-z_]+)"', source))
+
+    for metric, probe in _PROBE_FOR_METRIC.items():
+        assert probe in emitted, (
+            f"{metric} watches probe {probe!r}, which the collector never emits; "
+            f"the unmeasured check for it can never fire"
+        )
+
+
+def test_focus_decides_whether_a_key_types_or_acts() -> None:
+    """`q` quits and `1`-`4` switch tabs, but not while the question box has
+    focus, where the same keys must be text.
+
+    Both halves are asserted, because the first alone proves nothing: a test
+    that only typed into the input would still pass if the bindings had been
+    removed entirely. The second half shows the keys really are live.
+
+    Note on what this does NOT cover: marking the bindings priority=True does
+    not break it. Textual gives a focused Input the key regardless, which was
+    checked rather than assumed, so do not read this as a guard against that.
+    """
+    import asyncio
+
+    from textual.widgets import DataTable, Input, TabbedContent
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    async def drive() -> None:
+        typing = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+        async with typing.run_test() as pilot:
+            await pilot.pause()
+            typing.action_show("ask")
+            await pilot.pause()
+            typing.query_one("#question", Input).focus()
+            await pilot.pause()
+            await pilot.press("q", "1", "4", "r", "w", "h", "y")
+            await pilot.pause()
+            assert typing.query_one("#question", Input).value == "q14rwhy"
+            assert typing.is_running, "'q' must not quit while the question box has focus"
+            assert typing.query_one("#tabs", TabbedContent).active == "ask"
+
+        acting = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+        async with acting.run_test() as pilot:
+            await pilot.pause()
+            acting.action_show("processes")
+            acting.query_one("#proc_table", DataTable).focus()
+            await pilot.pause()
+            await pilot.press("4")
+            await pilot.pause()
+            assert acting.query_one("#tabs", TabbedContent).active == "ask", (
+                "with the table focused the number keys must still switch tabs"
+            )
+            await pilot.press("q")
+            await pilot.pause()
+            assert not acting.is_running, "'q' must quit when no text box has focus"
+
+    asyncio.run(drive())
+
+
+def test_selected_evidence_is_anchored_to_when_it_was_taken() -> None:
+    """A Selection is frozen while the dashboard keeps refreshing, so its
+    numbers are stale the moment after they are read. The line has to say so:
+    an unanchored "61% CPU" invites both the user and a provider answering
+    "why is this busy?" to treat a stale figure as the current one.
+    """
+    from whyslowpc.ui.tabs import Selection
+
+    line = Selection(rank=1, name="chrome", cpu_pct=61.0, ram_gb=2.4).evidence()
+    assert "when it was selected" in line
+    assert "61.0% CPU" in line
+
+
+def test_unmeasured_process_figures_say_so_rather_than_reading_zero() -> None:
+    from whyslowpc.ui.tabs import Selection
+
+    line = Selection(rank=2, name="python").evidence()
+    assert "CPU not measured" in line
+    assert "RAM not measured" in line
+    assert "0.0" not in line

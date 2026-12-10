@@ -69,10 +69,17 @@ class Selection:
         return process_label(self.rank - 1)
 
     def evidence(self) -> str:
-        """The measured facts about this process, as one printable line."""
+        """The measured facts about this process, as one printable line.
+
+        Anchored to the moment of selection. A Selection is a frozen copy,
+        while the dashboard behind it refreshes every two seconds, so these
+        numbers go stale the instant they are taken. Without the anchor a
+        reader -- or a provider answering "why is this busy?" -- would take a
+        figure from a minute ago as the current one.
+        """
         cpu = f"{self.cpu_pct:.1f}% CPU" if isinstance(self.cpu_pct, (int, float)) else "CPU not measured"
         ram = f"{self.ram_gb:.1f} GB RAM" if isinstance(self.ram_gb, (int, float)) else "RAM not measured"
-        return f"{self.name} ({self.label}) — {cpu}, {ram}"
+        return f"{self.name} ({self.label}) — {cpu}, {ram}, when it was selected"
 
 
 @dataclass(frozen=True)

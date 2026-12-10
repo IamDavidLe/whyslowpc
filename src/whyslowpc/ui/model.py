@@ -24,7 +24,10 @@ from whyslowpc.ui.theme import Gauge, Status
 _PROBE_FOR_METRIC = {
     "cpu_pct": "cpu",
     "ram_pct": "memory",
-    "disk_busy_pct": "disk_io",
+    # "disk_busy", not "disk_io": the sampler labels this probe after the
+    # metric it feeds, and a name that matches nothing silently disables the
+    # check below. Locked by a test against the collector's real labels.
+    "disk_busy_pct": "disk_busy",
 }
 
 

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
 
 from rich.text import Text
 
@@ -64,25 +63,3 @@ def rich_text(raw: object, style: str = "") -> Text:
 def process_label(rank: int) -> str:
     """The only permitted way to refer to a specific process. Never a PID."""
     return f"process #{rank + 1}"
-
-
-def safe_processes(snapshot: dict[str, Any], limit: int = 5) -> list[dict[str, Any]]:
-    """Top processes as display rows: rank, sanitised name, cpu, ram. No PID.
-
-    The ordinal is positional within this scan, matching the probe-label
-    convention already used in the collector.
-    """
-    samples = [s for s in snapshot.get("samples", []) if isinstance(s, dict)]
-    procs = samples[-1].get("procs", []) if samples else []
-    rows: list[dict[str, Any]] = []
-    for rank, proc in enumerate(procs[:limit]):
-        if not isinstance(proc, dict):
-            continue
-        rows.append({
-            "rank": rank + 1,
-            "label": process_label(rank),
-            "name": safe_name(proc.get("name")),
-            "cpu_pct": proc.get("cpu_pct"),
-            "ram_gb": proc.get("ram_gb"),
-        })
-    return rows
