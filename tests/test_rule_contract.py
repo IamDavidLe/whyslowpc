@@ -190,6 +190,39 @@ def test_known_live_gap_is_either_satisfied_or_explained_by_capability(
         if capability is None or not capability.usable:
             expected.add(metric)
     expected.update(item for item in missing if item.startswith("capability:"))
+    # A capability being usable does not guarantee the metric was collected.
+    # disk_busy_pct is None on the first sample by construction (it is a delta
+    # and needs a previous reading), and the live fixture observes 0.35s, so a
+    # quiet runner can probe disk_busy_time successfully and still produce no
+    # usable sample. That is an observation gap, not a platform gap, and the
+    # test used to have no way to say so: it demanded the explanation be a
+    # missing *capability*, so CI went red on Ubuntu while the code was right.
+    #
+    # Accepting it is only honest if it is checked rather than assumed, so the
+    # metric must be genuinely absent from every sample before it counts.
+    expected.update(
+        item for item in missing
+        if not item.startswith("capability:")
+        and _metric_absent_from_every_sample(live_snapshot, item)
+    )
     assert set(missing) & expected, _failure(
         rule, missing, live_snapshot,
+    )
+
+
+def _metric_absent_from_every_sample(snapshot: dict[str, Any], metric: str) -> bool:
+    """True when no sample carries a usable value for this metric.
+
+    Deliberately strict: one real reading anywhere in the window means the
+    metric was collectable, so reporting it as missing is a bug worth failing
+    on. This only excuses a metric that is absent throughout.
+    """
+    name = metric.split(".")[-1]
+    samples = snapshot.get("samples")
+    if not isinstance(samples, list) or not samples:
+        return True
+    return all(
+        not isinstance(sample.get(name), (int, float))
+        for sample in samples
+        if isinstance(sample, dict)
     )

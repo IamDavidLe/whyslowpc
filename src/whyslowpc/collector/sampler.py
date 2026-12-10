@@ -23,7 +23,12 @@ from whyslowpc.core import Measurement
 
 GIB = 1024 ** 3
 
-_NULLABLE_METRICS = frozenset({"disk_busy_pct", "temp_c", "cpu_mhz", "cpu_mhz_base"})
+# cpu_pct is nullable because the first reading in a process is psutil's
+# priming value and is deliberately not published. Without it here,
+# legacy_snapshot flattens the absence to 0.0 and the dashboard reports an
+# idle machine -- which is precisely the failure this project exists to stop.
+_NULLABLE_METRICS = frozenset({"cpu_pct", "disk_busy_pct", "temp_c", "cpu_mhz", "cpu_mhz_base"})
+
 _METRIC_UNITS = {
     "cpu_pct": "percent",
     "ram_pct": "percent",
@@ -140,6 +145,7 @@ class Sampler:
         self._thread: threading.Thread | None = None
         self._previous_time: float | None = None
         self._previous_disk: Any = None
+        self._previous_cpu_times: Any = None
         self._previous_net: Any = None
         self._previous_proc_io: dict[int, int] = {}
         self._system_mount: str | None = None
@@ -188,7 +194,30 @@ class Sampler:
         now = time.monotonic()
         elapsed = max(now - self._previous_time, 0.001) if self._previous_time is not None else None
         collected_at = datetime.now(timezone.utc).isoformat()
-        cpu_pct = _try(errors, "cpu", None, lambda: psutil.cpu_percent(interval=None))
+        # CPU is computed from cpu_times() deltas rather than from
+        # psutil.cpu_percent(interval=None). See #45.
+        #
+        # cpu_percent keeps hidden module-global state and differences against
+        # whenever it was last called by anyone. Its first call in a process is
+        # documented garbage, and in this sampler's call pattern the second
+        # reading came back 0.0 as well on a machine measured at ~25%:
+        #     fresh process -> [50.0, 0.0, 41.4]
+        # so `status --seconds 4` printed CPU 0% on a busy machine. Discarding
+        # only the first reading was not enough to fix it.
+        #
+        # cpu_times() is a plain counter, so differencing it against our own
+        # previous reading is deterministic and owes nothing to psutil's
+        # internal state. It is also exactly how disk_busy_pct and the network
+        # rates already work here. The first sample has no previous reading and
+        # so reports None -- not measured, which is true -- rather than 0.
+        cpu_times = _try(errors, "cpu", None, psutil.cpu_times)
+        cpu_pct = None
+        if cpu_times is not None and self._previous_cpu_times is not None:
+            busy_delta = sum(cpu_times) - sum(self._previous_cpu_times)
+            idle_delta = cpu_times.idle - self._previous_cpu_times.idle
+            if busy_delta > 0:
+                cpu_pct = round(min(100.0, max(0.0, 100.0 * (1 - idle_delta / busy_delta))), 2)
+        self._previous_cpu_times = cpu_times
         per_core = _try(errors, "per_core", [], lambda: psutil.cpu_percent(interval=None, percpu=True))
         result: dict[str, Any] = {
             "t": collected_at, "per_core": per_core,
