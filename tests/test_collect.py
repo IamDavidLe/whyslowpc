@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -194,6 +195,56 @@ def test_cli_surface() -> None:
     result = runner.invoke(app, ["service"])
     assert result.exit_code == 2
     assert "Not implemented yet." in result.stdout
+
+
+def _readme_commands_section() -> str:
+    readme = Path(__file__).resolve().parents[1] / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    start = text.index("## Commands")
+    return text[start:text.index("\n## ", start + 1)]
+
+
+def _cli_command_names() -> set[str]:
+    """Every command name, read from Typer rather than scraped from --help.
+
+    Parsing --help looked simpler and was wrong: Rich wraps long descriptions,
+    so a continuation line yielded the word "to" as a command name, and that
+    then "matched" the README because "to" appears in ordinary prose. Asking
+    Typer gives the real names and nothing else.
+    """
+    names = {
+        command.name or (command.callback.__name__ if command.callback else "")
+        for command in app.registered_commands
+    }
+    names |= {
+        group.name or (group.typer_instance.info.name or "")
+        for group in app.registered_groups
+    }
+    return {name for name in names if name}
+
+
+def test_every_cli_command_is_documented_in_the_readme() -> None:
+    """The README must mention every command the CLI actually exposes.
+
+    This is the direction that drifts in practice. `status` and `history` both
+    shipped while the README's table described neither, so the tool read as
+    less capable than it was, and the table went on calling `history`
+    unfinished after it was implemented. Checking the table against the CLI
+    catches a command nobody documented; checking the other way round does not.
+
+    It looks only at the Commands section, so a passing mention in the privacy
+    notes does not count as documentation, and it matches on word boundaries,
+    so `top` is not considered documented by the word "stop".
+    """
+    section = _readme_commands_section()
+    undocumented = sorted(
+        name for name in _cli_command_names()
+        if not re.search(rf"\b{re.escape(name)}\b", section)
+    )
+    assert not undocumented, (
+        "these commands exist in the CLI but are missing from the README's "
+        f"Commands section: {undocumented}"
+    )
 
 
 def test_ask_command_is_wired_to_the_ai_handler(monkeypatch) -> None:

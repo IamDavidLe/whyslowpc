@@ -40,7 +40,10 @@ Python 3.10 or newer. Windows 10/11, macOS 12+, and Ubuntu 22.04+ are tested on 
 
 | Command | What it does |
 | --- | --- |
+| `whyslowpc` | The live dashboard: tabs for overview, processes, limits, and asking the AI |
+| `whyslowpc status` | A one-shot overview of what this computer is doing right now |
 | `whyslowpc scan` | A 30-second check, then the findings in plain English |
+| `whyslowpc history` | When slowdowns happened over the last seven days, and what was found |
 | `whyslowpc top` | Live view of the heaviest processes |
 | `whyslowpc ask` | Send the findings to your chosen AI model for a fuller explanation |
 | `whyslowpc ask --dry-run` | Print exactly what *would* be sent, and send nothing |
@@ -49,7 +52,11 @@ Python 3.10 or newer. Windows 10/11, macOS 12+, and Ubuntu 22.04+ are tested on 
 | `whyslowpc --json` | The documented [machine-readable payload](docs/json-payload.md), for scripts |
 | `whyslowpc-mcp` | Serve the read-only tools to an AI assistant (see below) |
 
-`history` and `service install` are in progress.
+Run `whyslowpc` with no arguments and you get the dashboard, as long as you are at a terminal.
+Pipe it, redirect it, or add `--json`, and it falls back to the one-shot scan instead, so
+scripts keep working unchanged.
+
+`service install` is in progress.
 
 ## It never changes anything
 
