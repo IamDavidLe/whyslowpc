@@ -11,8 +11,10 @@ import platform
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from math import isfinite
+from types import MappingProxyType
 from typing import Any
 
 import psutil
@@ -132,6 +134,7 @@ class Sampler:
     def __init__(self, interval_s: float = 5.0, window: int = 120) -> None:
         self.interval_s = max(0.001, interval_s)
         self.samples: deque[dict[str, Any]] = deque(maxlen=max(1, window))
+        self._measurement_history: deque[Mapping[str, Measurement]] = deque(maxlen=max(1, window))
         self.errors: deque[dict[str, str]] = deque(maxlen=120)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -143,6 +146,20 @@ class Sampler:
         self._process_io_available = hasattr(psutil.Process, "io_counters")
         if not self._process_io_available:
             self._record_static_error("process_io", "unavailable on this platform")
+
+    @property
+    def latest_measurements(self) -> Mapping[str, Measurement]:
+        """Validated values for the latest sample, including explicit absences."""
+        return self._measurement_history[-1] if self._measurement_history else MappingProxyType({})
+
+    @property
+    def measurement_history(self) -> tuple[Mapping[str, Measurement], ...]:
+        """Validated history aligned with :attr:`samples`, oldest sample first."""
+        return tuple(self._measurement_history)
+
+    def _append_sample(self, sample: dict[str, Any], measurements: dict[str, Measurement]) -> None:
+        self.samples.append(sample)
+        self._measurement_history.append(MappingProxyType(dict(measurements)))
 
     def _record_static_error(self, probe: str, reason: str) -> None:
         error = {"probe": probe, "reason": reason}
@@ -163,7 +180,7 @@ class Sampler:
                 "procs": [],
             }
             partial.update(legacy_snapshot(measurements))
-            self.samples.append(partial)
+            self._append_sample(partial, measurements)
             return partial
 
     def _sample(self) -> dict[str, Any]:
@@ -280,7 +297,7 @@ class Sampler:
             collected_at,
         )
         result.update(legacy_snapshot(measurements))
-        self.samples.append(result)
+        self._append_sample(result, measurements)
         self._previous_time = now
         return result
 

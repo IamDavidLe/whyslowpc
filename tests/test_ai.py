@@ -66,6 +66,23 @@ def test_prompt_does_not_demand_three_causes_when_one_is_supported() -> None:
     assert "exactly 1 local rule finding" in build_prompt(ai_fixture(), private_findings())
 
 
+def test_prompt_includes_scrubbed_rule_outcomes_and_observation_duration() -> None:
+    snapshot = private_snapshot()
+    snapshot["samples"].append({**snapshot["samples"][0]})
+    snapshot["samples"][0]["t"] = "2026-12-08T22:00:00+00:00"
+    snapshot["samples"][1]["t"] = "2026-12-08T22:00:05+00:00"
+    snapshot["_rule_outcomes"] = [{
+        "rule": "disk_bottleneck", "outcome": "not_checked",
+        "reason": "no busy time on /Users/Alice/private", "missing_metrics": ("disk_busy_pct",),
+    }, {"rule": "memory_pressure", "outcome": "not_detected"}]
+    prompt = build_prompt(snapshot, [])
+    assert '"observation_duration_s":5.0' in prompt
+    assert '"evaluated_rules":["memory_pressure"]' in prompt
+    assert '"not_checked":[{"missing_metrics":["disk_busy_pct"]' in prompt
+    assert "/Users/Alice/private" not in prompt
+    assert "Alice" not in prompt
+
+
 def test_redaction_drops_text_with_spaced_paths() -> None:
     findings = [{"cause": "runaway_process", "severity": "warning", "evidence": "C:\\Users\\Alice Smith\\secret.txt used CPU", "suggested_fix": "Review /home/Alice Smith/file"}]
     text = json.dumps(compact_summary(private_snapshot(), findings))
@@ -298,6 +315,23 @@ def test_daily_cap_and_cache(tmp_path) -> None:
     with pytest.raises(ProviderUnavailable, match="cap"):
         diagnose_once(provider, "test", {"samples": [], "ram_gb": 8}, [], 1, estimates.append, path)
     assert provider.calls == 1
+
+
+def test_failed_provider_call_refunds_the_daily_reservation(tmp_path) -> None:
+    class FailingProvider(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            raise ProviderUnavailable("provider unavailable")
+
+    path = tmp_path / "state.sqlite3"
+    failed = FailingProvider()
+    with pytest.raises(ProviderUnavailable, match="provider unavailable"):
+        diagnose_once(failed, "test", {"samples": []}, [], 1, lambda message: None, path)
+    succeeding = FakeProvider()
+    answer, cached = diagnose_once(succeeding, "test", {"ram_gb": 8}, [], 1,
+                                   lambda message: None, path)
+    assert (answer, cached) == ("Safe diagnosis", False)
+    assert succeeding.calls == 1
 
 
 def test_unavailable_cost_estimate_does_not_block_diagnosis(tmp_path) -> None:

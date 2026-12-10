@@ -46,7 +46,7 @@ Python 3.10 or newer. Windows 10/11, macOS 12+, and Ubuntu 22.04+ are tested on 
 | `whyslowpc ask --dry-run` | Print exactly what *would* be sent, and send nothing |
 | `whyslowpc report` | Save a shareable report (`--format html`, `markdown`, or `json`) |
 | `whyslowpc config` | Choose an AI provider, model, and daily call cap |
-| `whyslowpc --json` | The documented machine-readable payload, for scripts |
+| `whyslowpc --json` | The documented [machine-readable payload](docs/json-payload.md), for scripts |
 | `whyslowpc-mcp` | Serve the read-only tools to an AI assistant (see below) |
 
 `history` and `service install` are in progress.
@@ -149,6 +149,22 @@ pytest && ruff check src tests && mypy src/whyslowpc
 Tests use recorded snapshots in `tests/fixtures/`, so no test needs a genuinely slow machine and
 none of them touch the network. Nothing in the suite writes to your real application data
 folder: `tests/conftest.py` redirects it for every test.
+
+### The specifications
+
+Four documents in `notes/` govern this project, and a change that contradicts one is wrong
+even if the tests pass. Read the relevant one before changing anything it covers:
+
+| File | Read it before changing |
+|---|---|
+| `notes/product-vision.md` | What the tool is for, and what it must never claim |
+| `notes/architecture-rule.md` | Collectors, rules, AI behaviour, process boundaries |
+| `notes/ui.md` | Any screen, report, prompt or log |
+| `notes/fixing-problem.md` | Delivery order, ownership, and what is blocked on what |
+
+The rule they share, and the one worth memorising: **never turn missing data into
+"healthy."** A metric this computer cannot measure is reported as not checked, with a
+reason — never as zero, and never silently dropped.
 
 ### What CI checks
 

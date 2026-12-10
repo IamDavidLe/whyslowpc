@@ -32,6 +32,17 @@ def _findings(snapshot: dict) -> list[dict]:
     return [asdict(finding) for finding in analyze(snapshot)]
 
 
+def _rule_outcomes(snapshot: dict) -> list[dict]:
+    from whyslowpc.analyzer import analyze_results, result_payload
+    from whyslowpc.collector.capabilities import detect_capabilities
+
+    return [result_payload(result) for result in analyze_results(snapshot, detect_capabilities())]
+
+
+def _with_rule_outcomes(snapshot: dict, outcomes: list[dict]) -> dict:
+    return {**snapshot, "_rule_outcomes": outcomes}
+
+
 def _show_rules(console: Console, snapshot: dict, findings: list[dict]) -> None:
     if not findings:
         from whyslowpc.analyzer import healthy_message
@@ -50,8 +61,10 @@ def run_ask(*, dry_run: bool = False, console: Console | None = None) -> None:
     with console.status("Checking your PC for 30 seconds…"):
         snapshot = _collect_ask_snapshot()
     findings = _findings(snapshot)
+    outcomes = _rule_outcomes(snapshot)
+    analysis_snapshot = _with_rule_outcomes(snapshot, outcomes)
     if dry_run:
-        console.print(json.dumps({"system": SYSTEM_PROMPT, "user": build_prompt(snapshot, findings)}, indent=2), markup=False)
+        console.print(json.dumps({"system": SYSTEM_PROMPT, "user": build_prompt(analysis_snapshot, findings)}, indent=2), markup=False)
         return
     from whyslowpc.config import load
 
@@ -68,7 +81,7 @@ def run_ask(*, dry_run: bool = False, console: Console | None = None) -> None:
     model = settings.model or DEFAULT_MODELS[settings.ai_provider]
     provider = provider_class(model)
     try:
-        answer, cached = diagnose_once(provider, model, snapshot, findings, settings.daily_ai_call_cap, console.print)
+        answer, cached = diagnose_once(provider, model, analysis_snapshot, findings, settings.daily_ai_call_cap, console.print)
     except ProviderUnavailable as exc:
         console.print(str(exc), markup=False)
         _show_rules(console, snapshot, findings)
@@ -78,7 +91,10 @@ def run_ask(*, dry_run: bool = False, console: Console | None = None) -> None:
     _show_rules(console, snapshot, findings)
 
 
-def diagnose_for_report(snapshot: dict, findings: list[dict], notify: Callable[[str], None]) -> str | None:
+def diagnose_for_report(
+    snapshot: dict, findings: list[dict], notify: Callable[[str], None],
+    outcomes: list[dict] | None = None,
+) -> str | None:
     """AI text for a saved report, or None when no provider is configured.
 
     Raises ProviderUnavailable so the caller can say so and still save the
@@ -95,7 +111,8 @@ def diagnose_for_report(snapshot: dict, findings: list[dict], notify: Callable[[
         raise ProviderUnavailable(f"Unknown AI provider {settings.ai_provider!r} in config.")
     model = settings.model or DEFAULT_MODELS[settings.ai_provider]
     answer, _cached = diagnose_once(
-        provider_class(model), model, snapshot, findings, settings.daily_ai_call_cap, notify
+        provider_class(model), model, _with_rule_outcomes(snapshot, outcomes or []), findings,
+        settings.daily_ai_call_cap, notify,
     )
     return answer
 
