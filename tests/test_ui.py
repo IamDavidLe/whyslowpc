@@ -289,6 +289,31 @@ def test_selected_process_exit_clears_detail_instead_of_retargeting() -> None:
     asyncio.run(drive())
 
 
+def test_process_row_tokens_survive_reorder_and_distinguish_duplicate_names() -> None:
+    first = build_view(_busy_snapshot()).all_processes
+    duplicate = _busy_snapshot()
+    duplicate["samples"][0]["procs"] = [
+        {"pid": 10, "name": "Chrome Helper", "cpu_pct": 1.0, "ram_gb": 9.0},
+        {"pid": 11, "name": "Chrome Helper", "cpu_pct": 9.0, "ram_gb": 1.0},
+    ]
+    rows = build_view(duplicate).all_processes
+    assert rows[0]["name"] == rows[1]["name"]
+    assert rows[0]["key"] != rows[1]["key"]
+    reordered = list(reversed(first))
+    selected = first[0]["key"]
+    assert next(row for row in reordered if row["key"] == selected)["name"] == first[0]["name"]
+
+
+def test_process_row_token_never_reaches_ai_or_rendered_exports() -> None:
+    from whyslowpc.ui.tabs import AskRequest, Selection
+
+    row = build_view(_busy_snapshot()).all_processes[0]
+    token = row["key"]
+    request = AskRequest("why", Selection(rank=row["rank"], name=row["name"]))
+    assert token not in repr(request)
+    assert token not in _plain(render.processes(build_view(_busy_snapshot())))
+
+
 def test_asking_without_opt_in_sends_nothing_and_invents_nothing() -> None:
     import asyncio
 
