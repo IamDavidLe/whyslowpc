@@ -34,12 +34,19 @@ class TabSpec:
     key: str
 
 
-#: The menu bar, left to right. Keys 1..4 jump straight to a tab.
+#: The menu bar, left to right. Keys 1..5 jump straight to a tab.
+#:
+#: ``diagnostics`` replaces the old ``limits`` tab rather than sitting beside
+#: it. The limits information did not go away -- a rule that could not run is
+#: exactly the "coverage" the Diagnostics screen reports -- but a screen named
+#: LIMITS invited being read as a footnote, when an unrunnable rule is a
+#: first-class diagnostic result. See notes/ui-redesign, section 3.3.
 TABS: Final[tuple[TabSpec, ...]] = (
     TabSpec("overview", "OVERVIEW", "1"),
     TabSpec("processes", "PROCESSES", "2"),
-    TabSpec("limits", "LIMITS", "3"),
-    TabSpec("ask", "ASK AI", "4"),
+    TabSpec("diagnostics", "DIAGNOSTICS", "3"),
+    TabSpec("history", "HISTORY", "4"),
+    TabSpec("ask", "ASK AI", "5"),
 )
 
 TAB_IDS: Final[tuple[str, ...]] = tuple(tab.id for tab in TABS)

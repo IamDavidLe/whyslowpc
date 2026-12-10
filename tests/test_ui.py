@@ -27,9 +27,9 @@ def _plain(renderable) -> str:
 def test_palette_matches_the_specified_hex_values() -> None:
     """These exact values are the design system; drift is a spec violation."""
     assert PALETTE == {
-        "background": "#0D1117", "primary": "#58D6BE", "healthy": "#3FB950",
-        "warning": "#E3B341", "critical": "#F85149", "ai": "#BC8CFF",
-        "muted": "#8B949E",
+        "background": "#0D1117", "border": "#30363D", "primary": "#5EEAD4",
+        "healthy": "#4ADE80", "warning": "#EAB308", "critical": "#F87171",
+        "ai": "#A78BFA", "muted": "#8B949E",
     }
 
 
@@ -136,7 +136,7 @@ def test_dashboard_renders_without_a_tty_and_never_probes_on_redraw() -> None:
             await pilot.pause()
             before = calls["n"]
             app.action_show("processes")   # a redraw
-            app.action_show("limits")       # another redraw
+            app.action_show("diagnostics")  # another redraw
             assert calls["n"] == before, "redraw must not re-read the sampler"
             assert before >= 1, "the dashboard must have read the sampler at least once"
 
@@ -445,7 +445,7 @@ def test_focus_decides_whether_a_key_types_or_acts() -> None:
             acting.action_show("processes")
             acting.query_one("#proc_table", DataTable).focus()
             await pilot.pause()
-            await pilot.press("4")
+            await pilot.press("5")
             await pilot.pause()
             assert acting.query_one("#tabs", TabbedContent).active == "ask", (
                 "with the table focused the number keys must still switch tabs"
@@ -477,3 +477,50 @@ def test_unmeasured_process_figures_say_so_rather_than_reading_zero() -> None:
     assert "CPU not measured" in line
     assert "RAM not measured" in line
     assert "0.0" not in line
+
+
+def test_diagnostics_arrow_keys_move_the_selected_finding() -> None:
+    """The Diagnostics list is a Static, not a focusable widget, so its
+    selection moves through an app-level binding, and that binding must be
+    inert on every other tab or the arrow keys would silently change a screen
+    the user is not looking at.
+
+    It uses the real analyzer rather than a stub returning [], because with no
+    findings the selection clamps at 0 and every assertion here passes without
+    anything having moved.
+    """
+    import asyncio
+
+    from whyslowpc.analyzer import analyze_results
+    from whyslowpc.collector.capabilities import detect_capabilities
+    from whyslowpc.ui import render
+    from whyslowpc.ui.dashboard import Dashboard
+
+    def analyze(snapshot: dict) -> list:
+        return analyze_results(snapshot, detect_capabilities())
+
+    async def drive() -> None:
+        app = Dashboard(_StubSampler(_busy_snapshot()), analyze=analyze)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert render.finding_count(app._view) > 1, (
+                "this test needs at least two findings to prove movement"
+            )
+            app.action_show("diagnostics")
+            await pilot.pause()
+
+            app.action_finding(1)
+            assert app._finding == 1, "down must advance the selection"
+            app.action_finding(-1)
+            assert app._finding == 0, "up must move it back"
+            app.action_finding(-1)
+            assert app._finding == 0, "it must clamp at the top, not go negative"
+
+            app.action_show("overview")
+            app.action_finding(1)
+            assert app._finding == 0, (
+                "the arrow keys must not move the Diagnostics selection "
+                "while another tab is on screen"
+            )
+
+    asyncio.run(drive())

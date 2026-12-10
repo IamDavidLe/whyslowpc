@@ -23,13 +23,13 @@ from collections.abc import Callable
 from typing import Any, ClassVar
 
 from textual.app import App, ComposeResult
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Input, Static, TabbedContent, TabPane
 
 from whyslowpc.ui import render
 from whyslowpc.ui.model import HealthView, build_view
 from whyslowpc.ui.tabs import TABS, AskRequest, Selection
-from whyslowpc.ui.theme import AI, BACKGROUND, MUTED, PRIMARY, textual_theme
+from whyslowpc.ui.theme import AI, BACKGROUND, BORDER, MUTED, PRIMARY, textual_theme
 
 UI_REFRESH_S = 2.0
 
@@ -61,6 +61,33 @@ class Dashboard(App[None]):
     ContentSwitcher {{ height: 1fr; }}
     TabPane {{ padding: 1 2; height: 1fr; }}
     .block {{ margin-bottom: 1; }}
+    /* Panels carry a border in the Border token, which is what gives the
+       screen the panelled look of the mockups. Borders cost two rows each,
+       so panes that hold several of them scroll rather than clip. */
+    .panel {{
+        border: round {BORDER};
+        padding: 0 1;
+        margin-bottom: 1;
+        height: auto;
+    }}
+    /* Master/detail. The left column is sized and the right takes the
+       slack, so a long finding wraps instead of squeezing the list. */
+    #overview_bottom {{ height: auto; }}
+    .half {{ width: 1fr; }}
+    /* Section 7.2: under 80 columns, stack instead of squeezing. Two
+       side-by-side panels at 72 columns left the process table about 30
+       wide, which Rich resolved by truncating every cell to an ellipsis --
+       a table of "..." is worse than no table. */
+    Screen.narrow #overview_bottom {{ layout: vertical; }}
+    Screen.narrow .half {{ width: 100%; }}
+    Screen.narrow #proc_left {{ width: 100%; height: auto; }}
+    Screen.narrow #proc_right {{ width: 100%; height: auto; }}
+    Screen.narrow #diag_left {{ width: 100%; height: auto; }}
+    Screen.narrow #diag_right {{ width: 100%; height: auto; }}
+    #proc_left {{ width: 55%; height: 1fr; }}
+    #proc_right {{ width: 1fr; height: 1fr; }}
+    #diag_left {{ width: 38%; height: 1fr; }}
+    #diag_right {{ width: 1fr; height: 1fr; }}
     DataTable {{ background: {BACKGROUND}; height: auto; max-height: 20; }}
     DataTable > .datatable--cursor {{ background: {PRIMARY}; color: {BACKGROUND}; }}
     DataTable > .datatable--header {{ background: {BACKGROUND}; color: {MUTED}; }}
@@ -79,6 +106,8 @@ class Dashboard(App[None]):
     BINDINGS: ClassVar = [
         # tab.label verbatim: title-casing it turned "ASK AI" into "Ask Ai".
         *[(tab.key, f"show('{tab.id}')", tab.label) for tab in TABS],
+        ("down", "finding(1)", "Next finding"),
+        ("up", "finding(-1)", "Previous finding"),
         ("r", "refresh_now", "Refresh"),
         ("q", "quit", "Quit"),
     ]
@@ -98,23 +127,38 @@ class Dashboard(App[None]):
         self._view: HealthView | None = None
         self._selection: Selection | None = None
         self._turns: tuple[tuple[str, str], ...] = ()
+        #: Which finding the Diagnostics tab has open. An index, not an
+        #: object: the view is rebuilt every two seconds, so holding a
+        #: finding would pin a stale copy on screen.
+        self._finding = 0
 
     def compose(self) -> ComposeResult:
         yield Static(id="header", classes="block")
         with TabbedContent(initial="overview", id="tabs"):
             with TabPane(TABS[0].label, id="overview"), VerticalScroll():
-                yield Static(id="health", classes="block")
-                yield Static(id="history", classes="block")
-                yield Static(id="top", classes="block")
-            with TabPane(TABS[1].label, id="processes"), Vertical():
-                yield Static(
-                    "Every process the scan kept, by CPU. "
-                    "Click a row (or press Enter) to ask about it.",
-                    classes="block", id="processes_hint")
-                yield DataTable(id="proc_table", cursor_type="row", zebra_stripes=False)
-            with TabPane(TABS[2].label, id="limits"), VerticalScroll():
-                yield Static(id="limits_body")
-            with TabPane(TABS[3].label, id="ask"), Vertical():
+                yield Static(id="status_banner", classes="panel")
+                yield Static(id="health", classes="panel")
+                yield Static(id="cpu_spark", classes="panel")
+                with Horizontal(id="overview_bottom"):
+                    yield Static(id="top", classes="panel half")
+                    yield Static(id="insights", classes="panel half")
+            with TabPane(TABS[1].label, id="processes"), Horizontal():
+                with Vertical(id="proc_left"):
+                    yield Static(
+                        "Every process the scan kept, by CPU. "
+                        "Click a row (or press Enter) to ask about it.",
+                        classes="block", id="processes_hint")
+                    yield DataTable(id="proc_table", cursor_type="row", zebra_stripes=False)
+                with VerticalScroll(id="proc_right"):
+                    yield Static(id="proc_detail", classes="panel")
+            with TabPane(TABS[2].label, id="diagnostics"), Horizontal():
+                with VerticalScroll(id="diag_left"):
+                    yield Static(id="diag_list", classes="panel")
+                with VerticalScroll(id="diag_right"):
+                    yield Static(id="diag_detail", classes="panel")
+            with TabPane(TABS[3].label, id="history"), VerticalScroll():
+                yield Static(id="history_body", classes="panel")
+            with TabPane(TABS[4].label, id="ask"), Vertical():
                 yield Static(id="ask_selection", classes="block")
                 # The log takes the slack and the input keeps its three
                 # rows. Without an explicit 1fr the scroll region grew to
@@ -134,8 +178,27 @@ class Dashboard(App[None]):
         table.add_column("PROCESS", width=26)
         table.add_column("CPU%", width=8)
         table.add_column("RAM", width=8)
+        self._apply_width()
         self.refresh_view()
         self.set_interval(UI_REFRESH_S, self.refresh_view)
+
+    #: Below this width the side-by-side panels stack. Section 7.2 names 80
+    #: columns as the narrow breakpoint.
+    NARROW_COLUMNS = 80
+
+    def on_resize(self, event: object) -> None:
+        """Stack the master/detail panes on a narrow terminal.
+
+        A class on the Screen rather than branching in compose(), so a resize
+        reflows what is already there and never rebuilds a widget. Rebuilding
+        would drop the user's selection and scroll position, which section 7.3
+        forbids.
+        """
+        self._apply_width()
+
+    def _apply_width(self) -> None:
+        narrow = self.size.width < self.NARROW_COLUMNS
+        self.screen.set_class(narrow, "narrow")
 
     def refresh_view(self) -> None:
         """Redraw from the sampler's existing buffer. Never probes."""
@@ -149,10 +212,17 @@ class Dashboard(App[None]):
         if view is None:
             return
         self.query_one("#header", Static).update(render.header(view, self._version))
-        self.query_one("#health", Static).update(render.health_summary(view))
-        self.query_one("#history", Static).update(render.cpu_history(view))
+        self.query_one("#status_banner", Static).update(render.system_status(view))
+        self.query_one("#health", Static).update(render.gauges(view.gauges))
+        self.query_one("#cpu_spark", Static).update(render.cpu_history(view))
         self.query_one("#top", Static).update(render.processes(view))
-        self.query_one("#limits_body", Static).update(render.limits(view))
+        self.query_one("#insights", Static).update(render.insights(view))
+        self.query_one("#diag_list", Static).update(
+            render.findings_list(view, self._finding))
+        self.query_one("#diag_detail", Static).update(
+            render.finding_detail(view, self._finding))
+        self.query_one("#history_body", Static).update(render.limits(view))
+        self.query_one("#proc_detail", Static).update(render.process_detail(self._selection))
         self._paint_table(view)
         self.query_one("#ask_selection", Static).update(render.selection(self._selection))
         self.query_one("#ask_log", Static).update(render.conversation(self._turns))
@@ -198,6 +268,21 @@ class Dashboard(App[None]):
 
     def action_show(self, tab_id: str) -> None:
         self.query_one("#tabs", TabbedContent).active = tab_id
+
+    def action_finding(self, delta: int) -> None:
+        """Move the Diagnostics selection. A no-op on every other tab.
+
+        Bound to the arrow keys, which the process table also uses. The table
+        is a focusable widget and consumes them first, so this only ever runs
+        when the Diagnostics pane is the one on screen.
+        """
+        if self.query_one("#tabs", TabbedContent).active != "diagnostics":
+            return
+        view = self._view
+        total = render.finding_count(view) if view else 0
+        if total:
+            self._finding = max(0, min(self._finding + delta, total - 1))
+            self._paint()
 
     def action_refresh_now(self) -> None:
         self.refresh_view()
