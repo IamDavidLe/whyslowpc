@@ -130,6 +130,7 @@ class Dashboard(App[None]):
         self._view: HealthView | None = None
         self._selection: Selection | None = None
         self._selected_key: str | None = None
+        self._selection_exited = False
         self._process_sort = "cpu_pct"
         self._process_search = ""
         self._turns: tuple[tuple[str, str], ...] = ()
@@ -229,7 +230,8 @@ class Dashboard(App[None]):
         self.query_one("#diag_detail", Static).update(
             render.finding_detail(view, self._finding))
         self.query_one("#history_body", Static).update(render.limits(view))
-        self.query_one("#proc_detail", Static).update(render.process_detail(self._selection))
+        self.query_one("#proc_detail", Static).update(render.process_detail(
+            self._selection, exited=self._selection_exited))
         self._paint_table(view)
         self.query_one("#ask_selection", Static).update(render.selection(self._selection))
         self.query_one("#ask_log", Static).update(render.conversation(self._turns))
@@ -264,6 +266,7 @@ class Dashboard(App[None]):
         if keep and not found:
             self._selected_key = None
             self._selection = None
+            self._selection_exited = True
 
     # -- events -----------------------------------------------------------
 
@@ -347,6 +350,7 @@ class Dashboard(App[None]):
             self._selected_key = None
         else:
             self._selected_key = key
+            self._selection_exited = False
             self._selection = Selection(rank=int(row["rank"]), name=str(row["name"]),
                                         cpu_pct=row.get("cpu_pct"), ram_gb=row.get("ram_gb"))
         self._paint()

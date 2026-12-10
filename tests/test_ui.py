@@ -267,6 +267,28 @@ def test_process_table_has_no_pid_column_and_lists_every_kept_process() -> None:
     asyncio.run(drive())
 
 
+def test_selected_process_exit_clears_detail_instead_of_retargeting() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    snapshot = _busy_snapshot()
+    app = Dashboard(_StubSampler(snapshot), version="9.9.9")
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            key = app._view.all_processes[0]["key"]
+            app.select_key(key)
+            snapshot["samples"][0]["procs"] = snapshot["samples"][0]["procs"][1:]
+            app.refresh_view()
+            assert app._selection is None
+            assert app._selection_exited
+            assert "exited or is no longer uniquely identifiable" in _plain(
+                render.process_detail(None, exited=True)
+            )
+    asyncio.run(drive())
+
+
 def test_asking_without_opt_in_sends_nothing_and_invents_nothing() -> None:
     import asyncio
 
