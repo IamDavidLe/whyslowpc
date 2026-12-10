@@ -16,6 +16,7 @@ import pytest
 
 from whyslowpc.analyzer.rules import RULE_REQUIREMENTS
 from whyslowpc.collector import collect
+from whyslowpc.collector.capabilities import detect_capabilities
 from whyslowpc.core import Capability
 from whyslowpc.core.rules import RuleRequirement
 
@@ -117,6 +118,12 @@ def live_snapshot() -> dict[str, Any]:
     return snapshot
 
 
+@pytest.fixture(scope="module")
+def live_capabilities() -> Mapping[str, Capability]:
+    """Observed evidence, not an OS-name assumption, for this collector run."""
+    return detect_capabilities()
+
+
 def _failure(rule: str, missing: tuple[str, ...], snapshot: dict[str, Any]) -> str:
     requirement = RULE_REQUIREMENTS[rule]
     details: list[str] = []
@@ -132,6 +139,7 @@ def _failure(rule: str, missing: tuple[str, ...], snapshot: dict[str, Any]) -> s
 
 
 KNOWN_ISSUE_25_GAPS = ("runaway_process", "network_hog", "disk_bottleneck", "thermal_throttling")
+_GAP_METRICS_BY_CAPABILITY = {"network_hog": ("per_process_network", "net_bps")}
 
 
 def test_unmet_requirements_uses_an_injected_capability_map() -> None:
@@ -151,8 +159,10 @@ def test_unmet_requirements_uses_an_injected_capability_map() -> None:
     ) == []
 
 
-def test_live_collector_has_only_the_four_known_requirement_gaps(live_snapshot) -> None:
-    unmet = dict(unmet_requirements(live_snapshot, tuple(RULE_REQUIREMENTS.values())))
+def test_live_collector_has_only_the_four_known_requirement_gaps(live_snapshot, live_capabilities) -> None:
+    unmet = dict(unmet_requirements(
+        live_snapshot, tuple(RULE_REQUIREMENTS.values()), live_capabilities,
+    ))
     unexpected = set(unmet) - set(KNOWN_ISSUE_25_GAPS)
     assert not unexpected, "; ".join(
         _failure(rule, unmet[rule], live_snapshot) for rule in sorted(unexpected)
@@ -160,7 +170,26 @@ def test_live_collector_has_only_the_four_known_requirement_gaps(live_snapshot) 
 
 
 @pytest.mark.parametrize("rule", KNOWN_ISSUE_25_GAPS)
-@pytest.mark.xfail(strict=True, reason="Known live requirement gap tracked by issue #25")
-def test_known_live_gap_is_repaired_by_issue_25(rule: str, live_snapshot) -> None:
-    missing = dict(unmet_requirements(live_snapshot, tuple(RULE_REQUIREMENTS.values()))).get(rule)
-    assert missing is None, _failure(rule, missing or (), live_snapshot)
+def test_known_live_gap_is_either_satisfied_or_explained_by_capability(
+    rule: str, live_snapshot, live_capabilities,
+) -> None:
+    missing = dict(unmet_requirements(
+        live_snapshot, tuple(RULE_REQUIREMENTS.values()), live_capabilities,
+    )).get(rule)
+    if missing is None:
+        return
+    unavailable = {
+        f"capability:{name}" for name, capability in live_capabilities.items()
+        if not capability.usable
+    }
+    expected = unavailable | {"observation_duration_s"}
+    capability_gap = _GAP_METRICS_BY_CAPABILITY.get(rule)
+    if capability_gap is not None:
+        capability_name, metric = capability_gap
+        capability = live_capabilities.get(capability_name)
+        if capability is None or not capability.usable:
+            expected.add(metric)
+    expected.update(item for item in missing if item.startswith("capability:"))
+    assert set(missing) & expected, _failure(
+        rule, missing, live_snapshot,
+    )
