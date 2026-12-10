@@ -17,22 +17,40 @@ from typing import Final, Literal
 from rich.console import Console
 from rich.theme import Theme
 
+#: The eight tokens of notes/ui-redesign, section 5. Every colour in the
+#: application is one of these, and nothing outside this module writes a hex.
 BACKGROUND: Final = "#0D1117"
-PRIMARY: Final = "#58D6BE"
-HEALTHY: Final = "#3FB950"
-WARNING: Final = "#E3B341"
-CRITICAL: Final = "#F85149"
-AI: Final = "#BC8CFF"
+BORDER: Final = "#30363D"
+PRIMARY: Final = "#5EEAD4"
+HEALTHY: Final = "#4ADE80"
+WARNING: Final = "#EAB308"
+CRITICAL: Final = "#F87171"
+AI: Final = "#A78BFA"
 MUTED: Final = "#8B949E"
 
 PALETTE: Final[dict[str, str]] = {
     "background": BACKGROUND,
+    "border": BORDER,
     "primary": PRIMARY,
     "healthy": HEALTHY,
     "warning": WARNING,
     "critical": CRITICAL,
     "ai": AI,
     "muted": MUTED,
+}
+
+#: The word shown beside a colour, so severity is never carried by colour
+#: alone. Section 5.1 requires this, and it is also what makes the screen
+#: readable under NO_COLOR, on a light terminal, and to anyone who cannot
+#: distinguish the green from the yellow.
+STATUS_LABEL: Final[dict[str, str]] = {
+    "healthy": "OK",
+    "warning": "WARNING",
+    "critical": "CRITICAL",
+    "not_checked": "NOT CHECKED",
+    "failed": "FAILED",
+    "ai": "AI HYPOTHESIS",
+    "info": "INFO",
 }
 
 #: Every state a screen may report. ``not_checked`` and ``failed`` are distinct
@@ -88,6 +106,16 @@ def color_enabled() -> bool:
 def build_console(**kwargs: object) -> Console:
     """The one way to make a Console. Never construct one directly in a screen."""
     return Console(theme=RICH_THEME, no_color=not color_enabled(), **kwargs)  # type: ignore[arg-type]
+
+
+def label_for(status: Status) -> str:
+    """The text label for a status, e.g. ``NOT CHECKED``.
+
+    Pair this with ``style_for`` everywhere. A red bar with no word beside it
+    is invisible to a colour-blind reader and vanishes entirely under
+    NO_COLOR, which would turn a critical finding into an unremarkable line.
+    """
+    return STATUS_LABEL[status]
 
 
 def style_for(status: Status) -> str:
