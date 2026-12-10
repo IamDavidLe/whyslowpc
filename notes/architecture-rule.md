@@ -302,6 +302,22 @@ No tracked file may contain a real email address, API key, token, credential or
 private machine path. Keep such values in an ignored local configuration file
 and use a placeholder plus a pointer in any documentation.
 
+### Coordination state is not specification
+
+Files under `.tomville/` and `notes/timeline/` are local coordination state.
+They stay ignored by Git. They must not be committed, must not be tested as
+product behaviour, and must never be treated as a product specification.
+
+The committed specifications are the four files above, and only those. A
+Tomville message, a dispatch from the lead, or a line in a timeline record is
+temporary coordination context: it can tell a worker what to do next, and it
+can never redefine what the product is. Where the two disagree, the committed
+specification wins, and the disagreement itself is worth reporting.
+
+The practical test: if a requirement exists only in a chat message or a
+timeline entry, it is not yet a requirement. Put it in the relevant `notes/`
+file first.
+
 ## 15. Engineering Principles
 
 Prefer correctness over complexity.
