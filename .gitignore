@@ -225,8 +225,21 @@ __marimo__/
 # A generated report describes the machine it was run on. Harmless to keep
 # locally, but it is not project source and must never be committed by
 # accident from a developer's own computer.
+#
+# Every format, not just HTML. `report --format json` writes the payload with
+# the most detail in it, and `--output .` inside a checkout is an easy thing to
+# type. The default target is the current working directory, which for anyone
+# developing this tool is usually a git repository.
 whyslowpc-report.html
+whyslowpc-report.json
+whyslowpc-report.md
 *-report.html
+*-report.json
+*-report.md
+
+# Finder metadata. Records names and layout of the files in a directory, so it
+# is both noise and a small disclosure about a contributor's own machine.
+.DS_Store
 
 # tomville:start (local, generated; managed by tmv)
 /.tomville/*
