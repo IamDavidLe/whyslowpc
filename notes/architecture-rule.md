@@ -273,7 +273,36 @@ Passing mocked tests alone does not establish real-world platform compatibility.
 
 Workers must clearly distinguish implemented, tested, verified, and unsupported functionality.
 
-## 14. Engineering Principles
+## 14. Development Orchestration Is Not a Dependency
+
+Herdr and Tomville may be used locally to coordinate AI agents. WhySlowPC does
+not depend on either at runtime, installation, testing, packaging, or release.
+Their integrations and hooks are optional local tooling, and the project must
+remain fully functional without them.
+
+Do not make product code, CI, or user documentation depend on Herdr. A
+contributor who has never heard of it must be able to clone, install, test,
+package and release this project.
+
+As of this writing that holds: `src/`, `tests/`, `pyproject.toml`, `README.md`
+and `.github/` contain no reference to Herdr, Tomville, `tmv` or `herdr`. The
+only trace anywhere is the `.gitignore` block that keeps local orchestration
+state out of the repository, which is the correct direction of dependency.
+
+`AGENTS.md` is optional local guidance for agents and is deliberately **not**
+tracked. It is not part of the runtime, installation, test, package, release
+or CI chain. It belongs at the repository root, never inside `.venv/`, which is
+disposable and ignored.
+
+The tracked specifications are the four files in `notes/`:
+`product-vision.md`, `architecture-rule.md`, `ui.md` and `fixing-problem.md`.
+These define the product requirements and must be available in every worktree.
+
+No tracked file may contain a real email address, API key, token, credential or
+private machine path. Keep such values in an ignored local configuration file
+and use a placeholder plus a pointer in any documentation.
+
+## 15. Engineering Principles
 
 Prefer correctness over complexity.
 
