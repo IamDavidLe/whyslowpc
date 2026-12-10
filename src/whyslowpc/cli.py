@@ -1,6 +1,8 @@
 """Public command surface for the small system monitor."""
 
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
@@ -8,6 +10,9 @@ from rich.markup import escape
 
 from whyslowpc import __version__
 from whyslowpc.analyzer import analyze, healthy_message
+
+if TYPE_CHECKING:
+    from whyslowpc.store import HistoryStore
 
 app = typer.Typer(help="See a read-only snapshot of your computer's resource use.",
                   invoke_without_command=True, no_args_is_help=False)
@@ -41,17 +46,37 @@ def _ai_diagnosis(console: Console, snapshot: dict, findings: list) -> str | Non
         return None
 
 
+def _remember(snapshot: dict, findings: list) -> None:
+    """Fold this scan into the seven-day history. Never fatal.
+
+    History is a convenience, not a dependency: a database that cannot be
+    opened or written must not cost the user the diagnosis they asked for.
+    HistoryStore already degrades silently after saying one line, so this only
+    has to guard against the import or construction itself failing.
+    """
+    try:
+        from whyslowpc.store import HistoryStore
+
+        with HistoryStore() as store:
+            store.record(snapshot, findings)
+    except Exception as exc:  # noqa: BLE001 - history must never break a scan
+        print(f"whyslowpc: history not updated ({type(exc).__name__}).", file=sys.stderr)
+
+
 def _scan(as_json: bool) -> None:
     if as_json:
         from whyslowpc import report as report_module
 
         snapshot = _collect_scan_snapshot()
-        typer.echo(report_module.to_json(snapshot, analyze(snapshot)))
+        findings = analyze(snapshot)
+        _remember(snapshot, findings)
+        typer.echo(report_module.to_json(snapshot, findings))
         return
     console = Console()
     with console.status("Checking your PC for 30 seconds…"):
         snapshot = _collect_scan_snapshot()
     findings = analyze(snapshot)
+    _remember(snapshot, findings)
     if not findings:
         console.print(healthy_message(snapshot))
         return
@@ -178,9 +203,81 @@ def report(
     console.print(f"Saved {target}")
 
 
-@app.command(help="Show recent slowdown history (coming later).")
-def history() -> None:
-    _pending()
+@app.command(help="Show when slowdowns happened over the last 7 days and what was recorded.")
+def history(
+    days: int = typer.Option(7, "--days", min=1, max=7,
+                             help="How many days back to show (7 is all that is kept)."),
+) -> None:
+    from whyslowpc.store import HistoryStore
+
+    console = Console()
+    with HistoryStore() as store:
+        if not store.available:
+            # Not an error exit: history is optional and the rest of the tool
+            # works. Saying "no slowdowns" here would be the exact dishonesty
+            # notes/product-vision.md forbids.
+            console.print("[yellow]History is not available, so nothing can be shown "
+                          "about the past.[/]")
+            console.print(f"  Reason: {escape(store.unavailable_reason or 'unknown')}")
+            console.print("  Live checks still work: run [bold]whyslowpc scan[/].")
+            raise typer.Exit(code=0)
+        _render_history(console, store, days)
+
+
+def _render_history(console: Console, store: "HistoryStore", days: int) -> None:
+    """Print the timeline. Separates "nothing was wrong" from "nothing was recorded"."""
+    from whyslowpc.store import iter_days
+
+    records = store.minutes(days=days)
+    episodes = store.episodes(days=days)
+    console.print(f"[bold]SLOWDOWN HISTORY — LAST {days} DAY{'' if days == 1 else 'S'}[/]")
+    if not records:
+        console.print("\nNothing has been recorded yet, so there is nothing to compare "
+                      "against. This is not a clean bill of health.")
+        console.print("Run [bold]whyslowpc scan[/] a few times and history will build up.")
+        return
+
+    by_day: dict[str, list] = {}
+    for episode in episodes:
+        day = _local(episode.start_utc).strftime("%Y-%m-%d")
+        by_day.setdefault(day, []).append(episode)
+
+    for day, day_records in iter_days(records):
+        heading = _local(day_records[0].minute_utc).strftime("%a %d %b")
+        covered = len(day_records)
+        console.print(f"\n[bold]{heading}[/]  "
+                      f"[dim]{covered} minute{'' if covered == 1 else 's'} recorded[/]")
+        found = by_day.get(day, [])
+        if not found:
+            console.print("  No problem was detected in the minutes that were recorded.")
+            continue
+        for episode in found:
+            style = SEVERITY_STYLE.get(episode.severity, "")
+            start = _local(episode.start_utc).strftime("%H:%M")
+            end = _local(episode.end_utc).strftime("%H:%M")
+            span = f"{start}–{end}" if episode.end_utc != episode.start_utc else start
+            peaks = []
+            if episode.peak_cpu_pct is not None:
+                peaks.append(f"peak CPU {episode.peak_cpu_pct:.0f}%")
+            if episode.peak_ram_pct is not None:
+                peaks.append(f"peak RAM {episode.peak_ram_pct:.0f}%")
+            detail = f"  [dim]{', '.join(peaks)}[/]" if peaks else ""
+            console.print(f"  {span:<13} [{style}]{episode.severity.upper():<8}[/] "
+                          f"{escape(episode.cause):<20} "
+                          f"{episode.minutes} min{detail}")
+
+    recorded_days = {day for day, _ in iter_days(records)}
+    missing = days - len(recorded_days)
+    if missing > 0:
+        console.print(f"\n[dim]{missing} of the last {days} days have no records at all. "
+                      "That means the tool was not running, not that the computer was "
+                      "fine.[/]")
+
+
+def _local(epoch: int):
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).astimezone()
 
 
 @app.command(name="config", help="View or change settings. Shows them when given no options.")
