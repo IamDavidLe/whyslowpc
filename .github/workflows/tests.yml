@@ -1,22 +1,90 @@
 name: tests
+
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Nightly full matrix. Scheduled runs only ever fire on the default
+    # branch, which is what keeps complete macOS coverage on main while pull
+    # requests get a single macOS job.
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+# Cancel a pull request's earlier runs when it is pushed to again. Without
+# this every push left its predecessor's twelve jobs queued, and on macOS --
+# where the queue, not the test run, is the bottleneck -- those stale jobs
+# competed for runners with the ones anyone was waiting on. Pushes to main and
+# nightly runs are never cancelled: their record should be complete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # The gate. Full Python matrix on the two platforms whose runners are
+  # reliably available.
   test:
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ['3.10', '3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/checks
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -e '.[dev]'
-      - run: python -m pytest
-      - run: ruff check src tests
-      - run: mypy src/whyslowpc
+
+  # Advisory on a pull request, full matrix on main and nightly.
+  #
+  # macOS runners here are available but heavily contended: jobs have sat in
+  # the queue for anywhere from 15 to 73 minutes and then been cancelled
+  # without ever being assigned a runner. Four queued jobs per pull request
+  # made that worse and bought nothing, since a platform problem does not
+  # usually depend on the Python version. One job is the platform signal; the
+  # other three versions are covered on main and nightly.
+  #
+  # timeout-minutes is honest about what it can do: it bounds a job that has
+  # STARTED. It does not shorten a queue wait, because the clock starts when a
+  # runner is assigned. The queue relief comes from four jobs becoming one and
+  # from the concurrency cancellation above.
+  macos:
+    name: macos (${{ matrix.python-version }})
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checks
+        with:
+          python-version: ${{ matrix.python-version }}
+
+  # One check to gate a merge on, so macOS can stay visible without being part
+  # of the gate. Deliberately does NOT depend on the macos job.
+  #
+  # It is not marked continue-on-error anywhere: a macOS job that genuinely
+  # fails must still show red. The point is that an unavailable runner reads
+  # as absent coverage rather than as a broken change -- not that macOS
+  # results stop mattering.
+  #
+  # RULE FOR REVIEWERS: this gate does not cover macOS. A change to collector
+  # code, platform adapters or the platform data folder must not be merged
+  # until at least one real macOS job has COMPLETED -- not queued, not
+  # cancelled. Re-run the workflow, or run the full matrix with
+  # workflow_dispatch, until one does.
+  required:
+    name: required
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the gate's result
+        run: |
+          echo "test matrix: ${{ needs.test.result }}"
+          test "${{ needs.test.result }}" = "success"
