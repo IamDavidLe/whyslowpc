@@ -318,11 +318,19 @@ def test_dashboard_refresh_keeps_cursor_on_selected_process_after_reorder() -> N
         async with app.run_test() as pilot:
             await pilot.pause()
             original = app._view.all_processes[0]
+            original_raw = snapshot["samples"][0]["procs"][0]["name"]
             app.select_key(original["key"])
-            snapshot["samples"][0]["procs"] = list(reversed(snapshot["samples"][0]["procs"]))
-            app.refresh_view()
             table = app.query_one("#proc_table", DataTable)
-            assert table.get_row_at(table.cursor_row)[1] == original["name"]
+            assert table.get_row_at(0)[1] == original["name"], "selected row starts at the top"
+            for proc in snapshot["samples"][0]["procs"]:
+                proc["cpu_pct"] = 1.0 if proc["name"] == original_raw else 99.0
+            app.refresh_view()
+            assert table.get_row_at(0)[1] != original["name"], "another process must now be on top"
+            row = table.get_row_at(table.cursor_row)
+            assert row[1] == original["name"], (
+                "the cursor must follow the selected process, not stay on row 0"
+            )
+            assert app._selection is not None and app._selection.name == original["name"]
 
     asyncio.run(drive())
 
