@@ -300,6 +300,23 @@ def test_daily_cap_and_cache(tmp_path) -> None:
     assert provider.calls == 1
 
 
+def test_failed_provider_call_refunds_the_daily_reservation(tmp_path) -> None:
+    class FailingProvider(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            raise ProviderUnavailable("provider unavailable")
+
+    path = tmp_path / "state.sqlite3"
+    failed = FailingProvider()
+    with pytest.raises(ProviderUnavailable, match="provider unavailable"):
+        diagnose_once(failed, "test", {"samples": []}, [], 1, lambda message: None, path)
+    succeeding = FakeProvider()
+    answer, cached = diagnose_once(succeeding, "test", {"ram_gb": 8}, [], 1,
+                                   lambda message: None, path)
+    assert (answer, cached) == ("Safe diagnosis", False)
+    assert succeeding.calls == 1
+
+
 def test_unavailable_cost_estimate_does_not_block_diagnosis(tmp_path) -> None:
     class FlakyEstimate(FakeProvider):
         def estimate_cost(self, snapshot, findings):

@@ -68,6 +68,19 @@ def _reserve_call(connection: sqlite3.Connection, fingerprint: str, daily_cap: i
     return None
 
 
+def _refund_call(connection: sqlite3.Connection, today: str) -> None:
+    """Best-effort rollback of a reservation when no provider answer was produced."""
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        quota = _load(connection, "quota")
+        used = quota.get("calls", 0) if quota.get("date") == today else 0
+        if isinstance(used, int) and used > 0:
+            _save(connection, "quota", {"date": today, "calls": used - 1})
+        connection.commit()
+    except sqlite3.Error:
+        connection.rollback()
+
+
 def diagnose_once(
     provider: Provider,
     model: str,
@@ -98,10 +111,15 @@ def diagnose_once(
                     show_estimate(f"Estimated AI cost: ${estimate:.4f} for this diagnosis (actual cost may vary).")
                 else:
                     show_estimate("Cost estimate unavailable for this custom model; check your provider's current pricing.")
-            cached = _reserve_call(connection, fingerprint, daily_cap, date.today().isoformat())
+            today = date.today().isoformat()
+            cached = _reserve_call(connection, fingerprint, daily_cap, today)
             if cached is not None:
                 return cached, True
-            answer = provider.diagnose(snapshot, findings)
+            try:
+                answer = provider.diagnose(snapshot, findings)
+            except BaseException:
+                _refund_call(connection, today)
+                raise
             with connection:
                 _save(connection, "cache", {"fingerprint": fingerprint, "answer": answer})
             return answer, False
