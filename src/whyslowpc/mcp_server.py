@@ -12,11 +12,11 @@ Run it with `whyslowpc-mcp` after `pip install "whyslowpc[mcp]"`.
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import Any
 
 from whyslowpc import __version__
 from whyslowpc.ai.redact import compact_summary
+from whyslowpc.analyzer import result_payload
 
 SERVER_NAME = "whyslowpc"
 _MAX_HISTORY_DAYS = 7
@@ -32,7 +32,7 @@ def _results(snapshot: dict) -> list[dict]:
     from whyslowpc.analyzer import analyze_results
     from whyslowpc.collector.capabilities import detect_capabilities
 
-    return [asdict(result) for result in analyze_results(snapshot, detect_capabilities())]
+    return [result_payload(result) for result in analyze_results(snapshot, detect_capabilities())]
 
 
 def snapshot_payload(duration_s: float = 10.0) -> dict:

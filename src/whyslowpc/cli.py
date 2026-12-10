@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from whyslowpc import __version__
-from whyslowpc.analyzer import analyze_results, healthy_message
+from whyslowpc.analyzer import analyze_results, healthy_message, result_payload
 
 app = typer.Typer(help="See a read-only snapshot of your computer's resource use.",
                   invoke_without_command=True, no_args_is_help=False)
@@ -44,7 +44,7 @@ def _ai_diagnosis(console: Console, snapshot: dict, findings: list, results: lis
     try:
         return diagnose_for_report(
             snapshot, [asdict(finding) for finding in findings], console.print,
-            [asdict(result) for result in results],
+            [result_payload(result) for result in results],
         )
     except ProviderUnavailable as exc:
         console.print(f"{exc} The report will contain the local findings only.")

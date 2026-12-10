@@ -15,7 +15,7 @@ from typing import Any
 
 from whyslowpc import __version__
 from whyslowpc.ai.redact import compact_summary, rule_evaluation
-from whyslowpc.analyzer import Finding
+from whyslowpc.analyzer import Finding, result_payload
 from whyslowpc.core import RuleResult
 
 PAYLOAD_VERSION = 2
@@ -79,7 +79,7 @@ def _sorted_findings(findings: list[Finding]) -> list[Finding]:
 
 
 def _outcomes(results: list[RuleResult] | None) -> list[dict]:
-    return [asdict(result) for result in results or []]
+    return [result_payload(result) for result in results or []]
 
 
 def _not_checked(results: list[RuleResult] | None) -> list[dict]:

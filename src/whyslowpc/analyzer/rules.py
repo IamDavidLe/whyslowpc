@@ -7,6 +7,7 @@ the fields agreed in the collector contract; it does not inspect the host PC.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import asdict
 from datetime import datetime
 from math import isfinite
 from typing import Any
@@ -243,6 +244,17 @@ def network_hog(snapshot: Snapshot) -> Finding | None:
 
 RULES = (runaway_process, memory_pressure, disk_bottleneck, low_disk_space, thermal_throttling, startup_overload, battery_saver, long_uptime, network_hog)
 _RANK = {"critical": 0, "warning": 1, "info": 2}
+
+
+def result_payload(result: RuleResult) -> dict[str, Any]:
+    """Serialize only the public rule outcome, never its internal requirement object."""
+    return {
+        "rule": result.rule,
+        "outcome": result.outcome,
+        "finding": asdict(result.finding) if result.finding is not None else None,
+        "reason": result.reason,
+        "missing_metrics": list(result.missing_metrics),
+    }
 
 
 RULE_REQUIREMENTS: dict[str, RuleRequirement] = {
