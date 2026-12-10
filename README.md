@@ -147,7 +147,21 @@ pytest && ruff check src tests && mypy src/whyslowpc
 ```
 
 Tests use recorded snapshots in `tests/fixtures/`, so no test needs a genuinely slow machine and
-none of them touch the network.
+none of them touch the network. Nothing in the suite writes to your real application data
+folder: `tests/conftest.py` redirects it for every test.
+
+### What CI checks
+
+A pull request runs the full Python matrix (3.10 to 3.13) on Ubuntu and Windows, and **one**
+macOS job. `required` is the single check that gates a merge, and it deliberately excludes
+macOS: runners for it are heavily contended here, and a job that never got a runner should
+read as missing coverage rather than as a broken change. Pushes to `main` and a nightly run
+still cover the whole macOS matrix.
+
+A macOS job that genuinely fails still shows red, and it still matters. **Do not merge a
+change to the collector, a platform adapter or the platform data folder until at least one
+real macOS job has completed** — not queued, not cancelled. Re-run the workflow, or trigger
+the full matrix by hand with `workflow_dispatch`, until one does.
 
 ## Licence
 

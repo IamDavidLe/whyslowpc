@@ -1,0 +1,26 @@
+name: Install and check
+description: >
+  Install whyslowpc with its dev extras and run the full gate: tests, lint and
+  types. Kept here rather than copied into each job so the macOS job and the
+  Ubuntu/Windows job cannot drift apart -- they are different jobs only so
+  that macOS can be advisory, not because they should check different things.
+
+inputs:
+  python-version:
+    description: Python version to test against.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - run: python -m pip install -e '.[dev]'
+      shell: bash
+    - run: python -m pytest
+      shell: bash
+    - run: ruff check src tests
+      shell: bash
+    - run: mypy src/whyslowpc
+      shell: bash
