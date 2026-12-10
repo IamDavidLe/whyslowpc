@@ -174,7 +174,7 @@ class Dashboard(App[None]):
                 with VerticalScroll(id="ask_scroll"):
                     yield Static(id="ask_log")
                 yield Input(placeholder="Ask about this process…", id="question")
-        yield Footer()
+        yield Footer(id="footer")
 
     def on_mount(self) -> None:
         self.register_theme(textual_theme())  # type: ignore[arg-type]
@@ -207,6 +207,10 @@ class Dashboard(App[None]):
     def _apply_width(self) -> None:
         narrow = self.size.width < self.NARROW_COLUMNS
         self.screen.set_class(narrow, "narrow")
+        # Compact mode preserves every key while dropping verbose labels; that
+        # is preferable to clipping a label and falsely implying a shortcut
+        # disappeared at narrow widths.
+        self.query_one("#footer", Footer).compact = narrow
 
     def refresh_view(self) -> None:
         """Redraw from the sampler's existing buffer. Never probes."""
