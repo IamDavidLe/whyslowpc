@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from whyslowpc import __version__
-from whyslowpc.analyzer import analyze, healthy_message
+from whyslowpc.analyzer import analyze_results, healthy_message, result_payload
 
 app = typer.Typer(help="See a read-only snapshot of your computer's resource use.",
                   invoke_without_command=True, no_args_is_help=False)
@@ -24,11 +24,18 @@ def _collect_scan_snapshot() -> dict:
     return collect(duration_s=30.0, interval_s=5.0)
 
 
+def _analyze_snapshot(snapshot: dict) -> list:
+    """Inject observed capabilities; rules must never infer them from an OS name."""
+    from whyslowpc.collector.capabilities import detect_capabilities
+
+    return analyze_results(snapshot, detect_capabilities())
+
+
 def _debug(ctx: typer.Context) -> bool:
     return bool((ctx.obj or {}).get("debug", False))
 
 
-def _ai_diagnosis(console: Console, snapshot: dict, findings: list) -> str | None:
+def _ai_diagnosis(console: Console, snapshot: dict, findings: list, results: list) -> str | None:
     """Best-effort AI text for a report; a failure is reported, never fatal."""
     from dataclasses import asdict
 
@@ -36,30 +43,45 @@ def _ai_diagnosis(console: Console, snapshot: dict, findings: list) -> str | Non
     from whyslowpc.ai.commands import diagnose_for_report
 
     try:
-        return diagnose_for_report(snapshot, [asdict(finding) for finding in findings], console.print)
+        return diagnose_for_report(
+            snapshot, [asdict(finding) for finding in findings], console.print,
+            [result_payload(result) for result in results],
+        )
     except ProviderUnavailable as exc:
         console.print(f"{exc} The report will contain the local findings only.")
         return None
 
 
 def _scan(as_json: bool) -> None:
+    console = Console()
+    if as_json:
+        snapshot = _collect_scan_snapshot()
+    else:
+        with console.status("Checking your PC for 30 seconds…"):
+            snapshot = _collect_scan_snapshot()
+    results = _analyze_snapshot(snapshot)
+    findings = [result.finding for result in results if result.finding is not None]
     if as_json:
         from whyslowpc import report as report_module
 
-        snapshot = _collect_scan_snapshot()
-        typer.echo(report_module.to_json(snapshot, analyze(snapshot)))
+        typer.echo(report_module.to_json(snapshot, findings, results=results))
         return
-    console = Console()
-    with console.status("Checking your PC for 30 seconds…"):
-        snapshot = _collect_scan_snapshot()
-    findings = analyze(snapshot)
     if not findings:
-        console.print(healthy_message(snapshot))
-        return
-    for finding in findings:
-        style = SEVERITY_STYLE[finding.severity]
-        console.print(f"[{style}]{finding.severity.upper()}[/] {escape(finding.evidence)}")
-        console.print(f"  Try: {escape(finding.suggested_fix)}")
+        skipped = [result for result in results if result.outcome == "not_checked"]
+        if skipped:
+            console.print("No problem was found in the checks that completed.")
+        else:
+            console.print(healthy_message(snapshot))
+    else:
+        for finding in findings:
+            style = SEVERITY_STYLE[finding.severity]
+            console.print(f"[{style}]{finding.severity.upper()}[/] {escape(finding.evidence)}")
+            console.print(f"  Try: {escape(finding.suggested_fix)}")
+    skipped = [result for result in results if result.outcome == "not_checked"]
+    if skipped:
+        console.print("What Could Not Be Checked on This Computer:")
+        for result in skipped:
+            console.print(f"- {escape(result.rule.replace('_', ' '))}: {escape(result.reason or '')}")
 
 
 @app.callback()
@@ -190,15 +212,16 @@ def report(
     console = Console()
     with console.status("Checking your PC for 30 seconds…"):
         snapshot = _collect_scan_snapshot()
-    findings = analyze(snapshot)
+    results = _analyze_snapshot(snapshot)
+    findings = [result.finding for result in results if result.finding is not None]
 
     ai_text: str | None = None
     if with_ai:
-        ai_text = _ai_diagnosis(console, snapshot, findings)
+        ai_text = _ai_diagnosis(console, snapshot, findings, results)
 
     builder = {".html": report_module.to_html, ".md": report_module.to_markdown,
                ".json": report_module.to_json}[suffix]
-    text = builder(snapshot, findings, ai_text)
+    text = builder(snapshot, findings, ai_text, results)
 
     target = Path(output) if output else Path.cwd() / f"whyslowpc-report{suffix}"
     if target.is_dir():

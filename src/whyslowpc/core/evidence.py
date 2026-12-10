@@ -13,7 +13,7 @@ interface issue, not here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 Severity = Literal["info", "warning", "critical"]
@@ -27,3 +27,4 @@ class Finding:
     severity: Severity
     evidence: str
     suggested_fix: str
+    metric_refs: tuple[str, ...] = field(default_factory=tuple)

@@ -12,11 +12,11 @@ Run it with `whyslowpc-mcp` after `pip install "whyslowpc[mcp]"`.
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from typing import Any
 
 from whyslowpc import __version__
 from whyslowpc.ai.redact import compact_summary
+from whyslowpc.analyzer import result_payload
 
 SERVER_NAME = "whyslowpc"
 _MAX_HISTORY_DAYS = 7
@@ -28,10 +28,11 @@ def _collect(duration_s: float) -> dict:
     return collect(duration_s=duration_s, interval_s=5.0)
 
 
-def _findings(snapshot: dict) -> list[dict]:
-    from whyslowpc.analyzer import analyze
+def _results(snapshot: dict) -> list[dict]:
+    from whyslowpc.analyzer import analyze_results
+    from whyslowpc.collector.capabilities import detect_capabilities
 
-    return [asdict(finding) for finding in analyze(snapshot)]
+    return [result_payload(result) for result in analyze_results(snapshot, detect_capabilities())]
 
 
 def snapshot_payload(duration_s: float = 10.0) -> dict:
@@ -45,12 +46,17 @@ def snapshot_payload(duration_s: float = 10.0) -> dict:
 def findings_payload(duration_s: float = 30.0) -> dict:
     """Redacted measurements plus what the local rules concluded."""
     snapshot = _collect(duration_s)
-    findings = _findings(snapshot)
-    summary = compact_summary(snapshot, findings)
+    results = _results(snapshot)
+    findings = [result["finding"] for result in results if result["finding"] is not None]
+    summary = compact_summary(snapshot, findings, results)
+    evaluation = summary.pop("rule_evaluation")
     return {
         "whyslowpc_version": __version__,
-        "healthy": not findings,
+        "healthy": not findings and not evaluation["not_checked"],
         "findings": summary.pop("findings", []),
+        "evaluated_rules": evaluation["evaluated_rules"],
+        "not_checked": evaluation["not_checked"],
+        "observation_duration_s": evaluation["observation_duration_s"],
         "measurements": summary,
     }
 
@@ -122,9 +128,10 @@ triggered it, and one safe `suggested_fix`. `healthy` is true when nothing was f
 is a real answer and not a failure. The same measurements used to reach those conclusions
 come back alongside them, so you can quote specific numbers.
 
-The rules stay silent when a measurement is unavailable rather than guessing, so an absent
-finding means "not detected", not "ruled out". Severity reflects the effect on the user's
-machine: critical is slowing them down now, info is worth knowing.
+`evaluated_rules` says which checks completed. `not_checked` gives the checks that could not
+complete and why, so an absent finding means "not detected", not "ruled out". Severity
+reflects the effect on the user's machine: critical is slowing them down now, info is worth
+knowing.
 
 These findings are read-only observations. Nothing is changed, no process is stopped, and
 you should not suggest deleting system files or disabling security software.\

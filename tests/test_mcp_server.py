@@ -63,6 +63,8 @@ def test_findings_payload_includes_the_diagnosis_and_still_redacts(monkeypatch) 
     assert payload["healthy"] is False
     assert payload["findings"], "a 95%-RAM, 95%-busy-disk machine should produce findings"
     assert {"severity", "cause", "evidence", "suggested_fix"} <= set(payload["findings"][0])
+    assert "not_checked" in payload
+    assert "evaluated_rules" in payload
 
 
 def test_chrome_helpers_group_so_the_assistant_sees_the_real_total(monkeypatch) -> None:

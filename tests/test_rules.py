@@ -67,6 +67,11 @@ def test_shared_friendly_names_keep_distinct_apps_distinct() -> None:
     assert friendly_name("Google Drive") == "Google Drive"
 
 
+def test_findings_include_the_metrics_they_rely_on() -> None:
+    finding = analyze(snapshot("memory_pressure"))[0]
+    assert finding.metric_refs == ("samples.ram_pct", "samples.swap_used_gb")
+
+
 def test_unknown_and_short_samples_stay_silent() -> None:
     empty = {"samples": [], "startup_items": None, "power_mode": "unknown"}
     assert analyze(empty) == []

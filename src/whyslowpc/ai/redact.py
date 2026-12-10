@@ -6,6 +6,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from datetime import datetime
 from typing import Any
 
 from whyslowpc.analyzer import friendly_name
@@ -80,7 +81,48 @@ def _average(samples: list[dict], key: str) -> float | None:
     return round(sum(known) / len(known), 2) if known else None
 
 
-def compact_summary(snapshot: dict, findings: list[dict]) -> dict:
+def rule_evaluation(snapshot: dict, outcomes: list[dict]) -> dict:
+    """Expose rule coverage using only fixed identifiers and scrubbed reasons."""
+    samples = _samples(snapshot)
+    times: list[datetime] = []
+    for sample in samples:
+        value = sample.get("t")
+        if isinstance(value, str):
+            try:
+                times.append(datetime.fromisoformat(value))
+            except ValueError:
+                pass
+    duration = (max(times) - min(times)).total_seconds() if len(times) > 1 else 0.0
+    evaluated: list[str] = []
+    not_checked: list[dict[str, object]] = []
+    for outcome in outcomes:
+        if not isinstance(outcome, dict):
+            continue
+        rule = _clean_text(outcome.get("rule"), 60)
+        if not rule:
+            continue
+        if outcome.get("outcome") == "not_checked":
+            missing = outcome.get("missing_metrics")
+            not_checked.append({
+                "rule": rule,
+                "reason": _clean_text(outcome.get("reason")),
+                "missing_metrics": [
+                    _clean_text(item, 80) for item in missing[:20]
+                    if _clean_text(item, 80)
+                ] if isinstance(missing, (list, tuple)) else [],
+            })
+        else:
+            evaluated.append(rule)
+    return {
+        "observation_duration_s": round(max(0.0, duration), 2),
+        "evaluated_rules": evaluated,
+        "not_checked": not_checked,
+    }
+
+
+def compact_summary(
+    snapshot: dict, findings: list[dict], outcomes: list[dict] | None = None,
+) -> dict:
     """Keep only approved numeric metrics, safe app labels, and scrubbed findings.
 
     The JSON representation is capped at 4 KB even for malformed input. Paths,
@@ -111,6 +153,10 @@ def compact_summary(snapshot: dict, findings: list[dict]) -> dict:
             "severity": finding.get("severity") if finding.get("severity") in ("info", "warning", "critical") else "info",
             "evidence": _clean_text(finding.get("evidence")),
             "suggested_fix": _clean_text(finding.get("suggested_fix")),
+            "metric_refs": [
+                _clean_text(metric, 80) for metric in finding.get("metric_refs", [])[:20]
+                if _clean_text(metric, 80)
+            ] if isinstance(finding.get("metric_refs"), (list, tuple)) else [],
         }
         if safe_finding["cause"] == "low_disk_space":
             safe_finding.update(_low_disk_metrics(snapshot, latest))
@@ -137,4 +183,9 @@ def compact_summary(snapshot: dict, findings: list[dict]) -> dict:
     }
     while len(json.dumps(summary, ensure_ascii=True).encode("utf-8")) > 4096 and summary["findings"]:
         summary["findings"].pop()
+    if outcomes is not None:
+        summary["rule_evaluation"] = rule_evaluation(snapshot, outcomes)
+        while (len(json.dumps(summary, ensure_ascii=True).encode("utf-8")) > 4096
+               and summary["rule_evaluation"]["not_checked"]):
+            summary["rule_evaluation"]["not_checked"].pop()
     return summary
