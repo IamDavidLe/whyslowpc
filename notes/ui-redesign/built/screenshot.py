@@ -1,5 +1,11 @@
 """Screenshot the dashboard. A green Textual suite does not prove layout."""
-import asyncio, sys
+import asyncio
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from whyslowpc import store as store_module
+from whyslowpc.core.evidence import Finding
 from whyslowpc.ui.dashboard import Dashboard
 from whyslowpc.analyzer import analyze_results
 from whyslowpc.collector.capabilities import detect_capabilities
@@ -31,15 +37,27 @@ def analyze(snapshot):
 
 
 async def main(tab: str, width: int, height: int, out: str) -> None:
-    app = Dashboard(Stub(), version="0.1.0", analyze=analyze)
-    async with app.run_test(size=(width, height)) as pilot:
-        await pilot.pause()
-        app.action_show(tab)
-        if tab == "processes":
-            app.select_rank(1)
-        await pilot.pause()
-        await pilot.pause()
-        app.save_screenshot(out)
+    # Screenshot data is deterministic and isolated from the user's real
+    # history. The stored disk None is intentional: the image must prove that
+    # the History panel says not checked rather than drawing a zero-valued line.
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "history.sqlite3"
+        with store_module.HistoryStore(path) as store:
+            store.record(SNAP, [Finding("recorded_load", "warning", "", "")])
+        original_path = store_module.data_path
+        store_module.data_path = lambda: path
+        try:
+            app = Dashboard(Stub(), version="0.1.0", analyze=analyze)
+            async with app.run_test(size=(width, height)) as pilot:
+                await pilot.pause()
+                app.action_show(tab)
+                if tab == "processes":
+                    app.select_rank(1)
+                await pilot.pause()
+                await pilot.pause()
+                app.save_screenshot(out)
+        finally:
+            store_module.data_path = original_path
 
 
 if __name__ == "__main__":

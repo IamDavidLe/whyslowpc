@@ -27,6 +27,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Input, Static, TabbedContent, TabPane
 
 from whyslowpc.ui import render
+from whyslowpc.ui.history import HistoryPanel
 from whyslowpc.ui.model import HealthView, build_view
 from whyslowpc.ui.tabs import TABS, AskRequest, Selection
 from whyslowpc.ui.theme import AI, BACKGROUND, BORDER, MUTED, PRIMARY, textual_theme
@@ -127,6 +128,7 @@ class Dashboard(App[None]):
         self._view: HealthView | None = None
         self._selection: Selection | None = None
         self._turns: tuple[tuple[str, str], ...] = ()
+        self._history = HistoryPanel()
         #: Which finding the Diagnostics tab has open. An index, not an
         #: object: the view is rebuilt every two seconds, so holding a
         #: finding would pin a stale copy on screen.
@@ -221,7 +223,7 @@ class Dashboard(App[None]):
             render.findings_list(view, self._finding))
         self.query_one("#diag_detail", Static).update(
             render.finding_detail(view, self._finding))
-        self.query_one("#history_body", Static).update(render.limits(view))
+        self.query_one("#history_body", Static).update(self._history.render())
         self.query_one("#proc_detail", Static).update(render.process_detail(self._selection))
         self._paint_table(view)
         self.query_one("#ask_selection", Static).update(render.selection(self._selection))

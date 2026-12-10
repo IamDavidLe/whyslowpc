@@ -12,6 +12,7 @@ from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
+from whyslowpc.ui.diagnostics import finding_rows
 from whyslowpc.ui.model import HealthView
 from whyslowpc.ui.safe import rich_text, safe_name
 from whyslowpc.ui.tabs import Selection
@@ -267,39 +268,18 @@ def finding_detail(view: HealthView, selected: int = 0) -> RenderableType:
     out.add_column(ratio=1, overflow="fold")
     out.add_row("", Text(title.upper(), style=style_for(status)))
     for field, value in detail:
-        out.add_row(field, rich_text(value, PLAIN))
+        # Detail prose has already crossed the diagnostic contract. It needs
+        # the terminal safety treatment, but not the 24-character process-name
+        # cap used in dense process tables.
+        out.add_row(field, rich_text(value, PLAIN, max_length=512))
     out.add_row("Source", Text("local diagnostic engine", style=STYLE["muted"]))
     out.add_row("AI", Text("optional, on demand — press 5", style=STYLE["ai"]))
     return out
 
 
 def _finding_rows(view: HealthView) -> list[tuple[str, Status, list[tuple[str, str]]]]:
-    """Detected findings first, then rules that could not run."""
-    rows: list[tuple[str, Status, list[tuple[str, str]]]] = []
-    for finding in view.detected:
-        severity = str(getattr(finding, "severity", "warning"))
-        status: Status = "critical" if severity == "critical" else "warning"
-        rows.append((
-            str(getattr(finding, "cause", "finding")).replace("_", " "),
-            status,
-            [
-                ("Severity", f"{severity} ({label_for(status)})"),
-                ("Evidence", str(getattr(finding, "evidence", "—"))),
-                ("Recommendation", str(getattr(finding, "suggested_fix", "—"))),
-            ],
-        ))
-    for rule, reason in view.not_checked:
-        rows.append((
-            f"{rule.replace('_', ' ')} — not checked",
-            "not_checked",
-            [
-                ("Severity", label_for("not_checked")),
-                ("Why", reason),
-                ("Missing", "the measurement this rule needs was not available"),
-                ("Recommendation", "no conclusion either way; this is not a clean result"),
-            ],
-        ))
-    return rows
+    """Compatibility bridge for existing one-shot and dashboard renderers."""
+    return finding_rows(view)
 
 
 def finding_count(view: HealthView) -> int:

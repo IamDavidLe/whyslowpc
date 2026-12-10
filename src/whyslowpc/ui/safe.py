@@ -50,14 +50,14 @@ def safe_name(raw: object, *, max_length: int = MAX_NAME) -> str:
     return text if len(text) <= max_length else text[: max_length - 1] + "…"
 
 
-def rich_text(raw: object, style: str = "") -> Text:
+def rich_text(raw: object, style: str = "", *, max_length: int = MAX_NAME) -> Text:
     """Untrusted text as a Rich Text object, never as a markup string.
 
     ``Console.print("[red]x")`` parses markup, so a process literally named
     "[red]" would restyle the rest of the line. A Text object is rendered
     verbatim. Every screen uses this for collector-supplied names.
     """
-    return Text(safe_name(raw), style=style)
+    return Text(safe_name(raw, max_length=max_length), style=style)
 
 
 def process_label(rank: int) -> str:
