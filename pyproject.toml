@@ -10,7 +10,12 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
+  # Lower bounds are deliberate. An unpinned "psutil" is what made #28 fail:
+  # a local venv resolved 7.2.2 where cpu_freq exists while CI resolved a build
+  # where it does not, so identical code reached opposite verdicts about what
+  # macOS supports. Remaining bounds are tracked in #34.
   "psutil", "typer", "rich", "platformdirs", "keyring", "desktop-notifier",
+  "textual>=1.0",
   "tomli; python_version < '3.11'",
 ]
 

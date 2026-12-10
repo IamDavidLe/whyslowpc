@@ -1,0 +1,479 @@
+"""Tests for the terminal UI: theme, safety, view model, renderers, dashboard.
+
+Everything here runs without a TTY, an AI key, a network connection or
+privileged access, as notes/ui.md requires.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from whyslowpc.collector import sampler as sampler_module
+from whyslowpc.ui import render
+from whyslowpc.ui.model import build_view
+from whyslowpc.ui.safe import process_label, safe_name
+from whyslowpc.ui.theme import PALETTE, Gauge, build_console, color_enabled
+
+
+def _plain(renderable) -> str:
+    console = build_console(force_terminal=False, width=100)
+    with console.capture() as captured:
+        console.print(renderable)
+    return captured.get()
+
+
+# --- design system ----------------------------------------------------------
+
+def test_palette_matches_the_specified_hex_values() -> None:
+    """These exact values are the design system; drift is a spec violation."""
+    assert PALETTE == {
+        "background": "#0D1117", "primary": "#58D6BE", "healthy": "#3FB950",
+        "warning": "#E3B341", "critical": "#F85149", "ai": "#BC8CFF",
+        "muted": "#8B949E",
+    }
+
+
+def test_no_color_is_respected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert color_enabled() is False
+    assert "\x1b[" not in _plain(render.gauges((Gauge("CPU", 95.0),)))
+
+
+# --- never turn missing data into healthy -----------------------------------
+
+def test_unmeasured_gauge_says_not_checked_and_never_zero_percent() -> None:
+    _, bar, reading = Gauge("DISK", None).render_text()
+    assert reading == "not checked"
+    assert "0%" not in reading
+    assert "█" not in bar
+
+
+def test_empty_snapshot_is_limited_visibility_not_healthy() -> None:
+    view = build_view({"samples": [], "errors": []})
+    assert view.state == "LIMITED VISIBILITY"
+    assert view.state_status == "not_checked"
+    assert all(g.value is None for g in view.gauges)
+
+
+def test_empty_snapshot_does_not_claim_everything_was_checked() -> None:
+    text = _plain(render.limits(build_view({"samples": [], "errors": []})))
+    assert "No measurements were collected" in text
+    assert "Everything available" not in text
+
+
+def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:
+    snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}],
+                "errors": [{"probe": "cpu", "reason": "boom"}]}
+    cpu = build_view(snapshot).gauges[0]
+    assert cpu.value is None and cpu.status == "not_checked"
+
+
+def test_a_genuine_zero_reading_is_kept_not_discarded() -> None:
+    """cpu_pct legitimately reads 0.0 as a sampling artifact; hiding it loses data."""
+    snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}], "errors": []}
+    assert build_view(snapshot).gauges[0].value == 0.0
+
+
+# --- privacy ----------------------------------------------------------------
+
+def test_no_pid_column_and_no_pid_in_rendered_processes() -> None:
+    snapshot = {"errors": [], "samples": [{"t": "2026-01-01T00:00:00+00:00", "procs": [
+        {"pid": 4231, "name": "python", "cpu_pct": 52.1, "ram_gb": 3.1}]}]}
+    text = _plain(render.processes(build_view(snapshot)))
+    assert "PID" not in text
+    assert "4231" not in text
+    assert "python" in text
+
+
+@pytest.mark.parametrize("raw,forbidden", [
+    ("/usr/libexec/secretd", "/usr/libexec"),
+    ("C:\\Users\\someone\\app.exe", "someone"),
+])
+def test_paths_and_usernames_are_stripped_from_process_names(raw: str, forbidden: str) -> None:
+    assert forbidden not in safe_name(raw)
+
+
+def test_process_names_cannot_drive_the_terminal_or_forge_markup() -> None:
+    assert "\x1b" not in safe_name("\x1b[31mFAKE\x1b[0m")
+    assert safe_name("\x1b[31mFAKE\x1b[0m") == "FAKE"
+    # Rendered through rich_text, markup is not interpreted.
+    assert "injected" in _plain(render.processes(build_view(
+        {"errors": [], "samples": [{"t": "2026-01-01T00:00:00+00:00",
+                                    "procs": [{"name": "[red]injected[/red]", "cpu_pct": 1.0}]}]})))
+
+
+def test_process_label_is_an_ordinal() -> None:
+    assert process_label(0) == "process #1"
+
+
+# --- honesty about the observation window -----------------------------------
+
+def test_history_label_reports_the_window_actually_observed() -> None:
+    assert "LAST 0s" in build_view({"samples": [], "errors": []}).history_label
+
+
+# --- dashboard --------------------------------------------------------------
+
+def test_dashboard_renders_without_a_tty_and_never_probes_on_redraw() -> None:
+    """Driven with asyncio.run so the suite needs no async pytest plugin."""
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    calls = {"n": 0}
+
+    class FakeSampler:
+        def snapshot(self) -> dict:
+            calls["n"] += 1
+            return {"samples": [{"cpu_pct": 91.0, "ram_pct": 40.0,
+                                 "t": "2026-01-01T00:00:00+00:00", "procs": []}],
+                    "errors": []}
+
+    app = Dashboard(FakeSampler(), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            before = calls["n"]
+            app.action_show("processes")   # a redraw
+            app.action_show("limits")       # another redraw
+            assert calls["n"] == before, "redraw must not re-read the sampler"
+            assert before >= 1, "the dashboard must have read the sampler at least once"
+
+    asyncio.run(drive())
+
+
+def test_renderers_emit_concrete_colours_not_rich_theme_names() -> None:
+    """Textual renders Rich renderables with its own console, which knows
+    nothing of RICH_THEME. A style of "muted" therefore raised MissingStyle at
+    layout time and took the whole dashboard down, while the suite stayed green
+    because a themed Console resolved the same name happily.
+
+    So this renders through a console with NO theme, which is what Textual
+    effectively does. Every styled fragment must carry a real colour.
+    """
+    from rich.console import Console
+
+    from whyslowpc.ui.theme import Gauge, style_for
+
+    snapshot = {
+        "samples": [{"cpu_pct": 95.0, "ram_pct": 80.0, "swap_used_gb": 5.6,
+                     "t": "2026-01-01T00:00:00+00:00",
+                     "procs": [{"pid": 1, "name": "python", "cpu_pct": 52.1, "ram_gb": 3.1}]}],
+        "errors": [{"probe": "temperature", "reason": "unavailable"}],
+    }
+    view = build_view(snapshot)
+    bare = Console(force_terminal=True, width=100)  # deliberately no theme
+    for renderable in (render.header(view, "9.9.9"), render.health_summary(view),
+                       render.cpu_history(view), render.processes(view),
+                       render.limits(view), render.selection(None),
+                       render.conversation((("you", "why?"), ("ai", "because"))),
+                       render.gauges((Gauge("DISK", None),))):
+        with bare.capture():
+            bare.print(renderable)  # raises MissingStyle if a theme name leaks
+
+    for status in ("healthy", "warning", "critical", "not_checked", "failed", "ai", "info"):
+        assert "#" in style_for(status), f"{status} must resolve to a real colour"
+
+
+# --- interaction -------------------------------------------------------------
+
+def _busy_snapshot() -> dict:
+    return {
+        "samples": [{
+            "cpu_pct": 55.0, "ram_pct": 80.0, "t": "2026-01-01T00:00:00+00:00",
+            "procs": [
+                {"name": "/Applications/Chrome.app/chrome", "cpu_pct": 61.0,
+                 "ram_gb": 2.4, "pid": 1024},
+                {"name": "python", "cpu_pct": 12.0, "ram_gb": 0.3, "pid": 2048},
+                {"name": "[red]evil[/red]", "cpu_pct": 1.0, "ram_gb": 0.1, "pid": 4096},
+            ],
+        }],
+        "errors": [],
+    }
+
+
+class _StubSampler:
+    def __init__(self, snapshot: dict) -> None:
+        self._snapshot = snapshot
+
+    def snapshot(self) -> dict:
+        return self._snapshot
+
+
+def test_selection_type_cannot_carry_a_pid() -> None:
+    """A structural ban, not a review comment: notes/ui.md forbids PIDs in any
+    AI context, so the type an AI prompt is built from has no field for one."""
+    import dataclasses
+
+    from whyslowpc.ui.tabs import AskRequest, Selection
+
+    fields = {f.name for f in dataclasses.fields(Selection)}
+    assert fields == {"rank", "name", "cpu_pct", "ram_gb"}
+    assert not fields & {"pid", "path", "exe", "cmdline", "username", "user"}
+    assert "pid" not in {f.name for f in dataclasses.fields(AskRequest)}
+
+
+def test_selection_resanitises_its_name() -> None:
+    """The boundary does not trust its caller, even though the view model has
+    already sanitised every row."""
+    from whyslowpc.ui.tabs import Selection
+
+    choice = Selection(rank=1, name="/Users/mac/secret/\x1b[31mapp")
+    assert choice.name == "app"
+    assert "\x1b" not in choice.name
+    assert "mac" not in choice.name
+    assert choice.label == "process #1"
+
+
+def test_clicking_a_process_selects_it_and_never_exposes_a_pid() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            choice = app.select_rank(1)
+            assert choice is not None
+            assert choice.name == "chrome", "the path must be reduced to a basename"
+            assert choice.cpu_pct == 61.0
+            evidence = choice.evidence()
+            for leak in ("1024", "Users", "Applications", "/"):
+                assert leak not in evidence, f"{leak!r} leaked into the AI evidence line"
+
+    asyncio.run(drive())
+
+
+def test_process_table_has_no_pid_column_and_lists_every_kept_process() -> None:
+    import asyncio
+
+    from textual.widgets import DataTable
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#proc_table", DataTable)
+            labels = [str(column.label) for column in table.columns.values()]
+            assert "PID" not in [label.upper() for label in labels]
+            assert table.row_count == 3, "the tab shows every process, not just the top 5"
+
+    asyncio.run(drive())
+
+
+def test_asking_without_opt_in_sends_nothing_and_invents_nothing() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", ask=None)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.select_rank(1)
+            app._answer("why is this slow?")
+            roles = [role for role, _ in app._turns]
+            assert roles == ["you", "ai"]
+            reply = app._turns[1][1]
+            assert "not enabled" in reply
+            assert "nothing was sent" in reply
+            assert "chrome" in reply, "the local evidence must still be shown"
+
+    asyncio.run(drive())
+
+
+def test_the_ask_handler_receives_only_the_request() -> None:
+    """The handler is the AI seam. It must be given a Selection and nothing
+    else -- no snapshot, no process dict, nothing a PID survives in."""
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+    from whyslowpc.ui.tabs import AskRequest
+
+    seen: list[AskRequest] = []
+
+    def handler(request: AskRequest) -> str:
+        seen.append(request)
+        return "answer"
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", ask=handler)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.select_rank(2)
+            app._answer("what is this?")
+
+    asyncio.run(drive())
+    assert len(seen) == 1
+    assert seen[0].question == "what is this?"
+    assert seen[0].about is not None
+    assert seen[0].about.name == "python"
+    assert seen[0].about.rank == 2
+
+
+def test_a_failing_ai_handler_does_not_take_the_dashboard_down() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    def handler(request: object) -> str:
+        raise RuntimeError("provider refused")
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", ask=handler)
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.select_rank(1)
+            app._answer("why?")
+            assert "provider refused" in app._turns[1][1]
+            assert app.is_running
+
+    asyncio.run(drive())
+
+
+def test_selecting_a_process_that_has_gone_returns_none() -> None:
+    """A process can exit between a click and the next redraw."""
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.select_rank(99) is None
+
+    asyncio.run(drive())
+
+
+def test_every_tab_in_the_registry_exists_in_the_dashboard() -> None:
+    """The menu bar comes from the registry, so a registry entry with no pane
+    would advertise a tab that does nothing -- which notes/ui.md forbids."""
+    import asyncio
+
+    from textual.widgets import TabbedContent
+
+    from whyslowpc.ui.dashboard import Dashboard
+    from whyslowpc.ui.tabs import TABS
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            tabs = app.query_one("#tabs", TabbedContent)
+            for spec in TABS:
+                tabs.active = spec.id          # raises if the pane is missing
+                await pilot.pause()
+                assert tabs.active == spec.id
+
+    asyncio.run(drive())
+
+
+def test_every_probe_the_view_model_watches_is_one_the_collector_really_emits() -> None:
+    """A mapping key that matches no probe name silently disables the check.
+
+    `_PROBE_FOR_METRIC` is how a metric is marked unmeasured: it looks the
+    probe up in the collector's error list rather than guessing from the
+    value. `disk_busy_pct` pointed at "disk_io" while the sampler labels that
+    probe "disk_busy", so for disk the lookup could never match. Nothing was
+    visibly wrong only because a failed disk probe also leaves the key absent
+    — a stale value carried forward would have been published as a live
+    reading, which is the one failure this project exists to prevent.
+    """
+    import re
+    from pathlib import Path
+
+    from whyslowpc.ui.model import _PROBE_FOR_METRIC
+
+    source = Path(sampler_module.__file__).read_text(encoding="utf-8")
+    emitted = set(re.findall(r'_try\(errors, "([a-z_]+)"', source))
+    emitted |= set(re.findall(r'"probe": "([a-z_]+)"', source))
+
+    for metric, probe in _PROBE_FOR_METRIC.items():
+        assert probe in emitted, (
+            f"{metric} watches probe {probe!r}, which the collector never emits; "
+            f"the unmeasured check for it can never fire"
+        )
+
+
+def test_focus_decides_whether_a_key_types_or_acts() -> None:
+    """`q` quits and `1`-`4` switch tabs, but not while the question box has
+    focus, where the same keys must be text.
+
+    Both halves are asserted, because the first alone proves nothing: a test
+    that only typed into the input would still pass if the bindings had been
+    removed entirely. The second half shows the keys really are live.
+
+    Note on what this does NOT cover: marking the bindings priority=True does
+    not break it. Textual gives a focused Input the key regardless, which was
+    checked rather than assumed, so do not read this as a guard against that.
+    """
+    import asyncio
+
+    from textual.widgets import DataTable, Input, TabbedContent
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    async def drive() -> None:
+        typing = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+        async with typing.run_test() as pilot:
+            await pilot.pause()
+            typing.action_show("ask")
+            await pilot.pause()
+            typing.query_one("#question", Input).focus()
+            await pilot.pause()
+            await pilot.press("q", "1", "4", "r", "w", "h", "y")
+            await pilot.pause()
+            assert typing.query_one("#question", Input).value == "q14rwhy"
+            assert typing.is_running, "'q' must not quit while the question box has focus"
+            assert typing.query_one("#tabs", TabbedContent).active == "ask"
+
+        acting = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9")
+        async with acting.run_test() as pilot:
+            await pilot.pause()
+            acting.action_show("processes")
+            acting.query_one("#proc_table", DataTable).focus()
+            await pilot.pause()
+            await pilot.press("4")
+            await pilot.pause()
+            assert acting.query_one("#tabs", TabbedContent).active == "ask", (
+                "with the table focused the number keys must still switch tabs"
+            )
+            await pilot.press("q")
+            await pilot.pause()
+            assert not acting.is_running, "'q' must quit when no text box has focus"
+
+    asyncio.run(drive())
+
+
+def test_selected_evidence_is_anchored_to_when_it_was_taken() -> None:
+    """A Selection is frozen while the dashboard keeps refreshing, so its
+    numbers are stale the moment after they are read. The line has to say so:
+    an unanchored "61% CPU" invites both the user and a provider answering
+    "why is this busy?" to treat a stale figure as the current one.
+    """
+    from whyslowpc.ui.tabs import Selection
+
+    line = Selection(rank=1, name="chrome", cpu_pct=61.0, ram_gb=2.4).evidence()
+    assert "when it was selected" in line
+    assert "61.0% CPU" in line
+
+
+def test_unmeasured_process_figures_say_so_rather_than_reading_zero() -> None:
+    from whyslowpc.ui.tabs import Selection
+
+    line = Selection(rank=2, name="python").evidence()
+    assert "CPU not measured" in line
+    assert "RAM not measured" in line
+    assert "0.0" not in line
