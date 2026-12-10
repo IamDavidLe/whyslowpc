@@ -122,7 +122,10 @@ def test_measurement_accessors_preserve_unavailable_status(monkeypatch) -> None:
     sampler = Sampler(window=2)
     legacy = sampler.sample()
     metric = sampler.latest_measurements["cpu_pct"]
-    assert legacy["cpu_pct"] == 0.0
+    # Was 0.0 before #45. A CPU probe that raised PermissionError is not a
+    # machine at 0% load, and publishing it as one is the exact failure mode
+    # this tool exists to catch in other people's monitoring.
+    assert legacy["cpu_pct"] is None
     assert metric.status == "unavailable"
     assert metric.value is None
     assert len(sampler.measurement_history) == len(sampler.samples) == 1
@@ -131,7 +134,18 @@ def test_measurement_accessors_preserve_unavailable_status(monkeypatch) -> None:
 
 
 def test_legacy_projection_is_lossy_until_issue_24() -> None:
-    """#24 will expose unavailable measurements instead of these compatibility zeros."""
+    """The remaining compatibility zeros, and the metrics that escaped them.
+
+    #24 has since merged, so the payload can express not_checked and this
+    projection is no longer the only story. cpu_pct left the lossy set when
+    the priming-value bug (#45) was fixed: psutil's first reading in a process
+    is meaningless, so it is not published, and flattening that absence to 0.0
+    reported an idle machine on a busy one.
+
+    net_recv_bps is still flattened. That is a real remaining defect, not a
+    decision, and it is what this test now pins: a reader should see exactly
+    which metrics still turn missing into zero.
+    """
     measurements = _validated_measurements(
         {"cpu_pct": None, "ram_pct": None, "ram_used_gb": None, "swap_used_gb": None,
          "disk_busy_pct": None, "net_sent_bps": None, "net_recv_bps": None,
@@ -140,10 +154,18 @@ def test_legacy_projection_is_lossy_until_issue_24() -> None:
     )
     assert not measurements["cpu_pct"].is_available
     projected = legacy_snapshot(measurements)
-    assert projected["cpu_pct"] == 0.0
-    assert projected["net_recv_bps"] == 0.0
+    assert projected["cpu_pct"] is None, (
+        "an unmeasured CPU must not be published as 0% -- see #45"
+    )
     assert projected["disk_busy_pct"] is None
     assert projected["cpu_mhz"] is None
+    # Still lossy, and tracked in #52. Listed in full so the set cannot grow
+    # unnoticed and so removing one is a visible change to this assertion.
+    assert projected["net_recv_bps"] == 0.0
+    assert projected["net_sent_bps"] == 0.0
+    assert projected["ram_pct"] == 0.0
+    assert projected["ram_used_gb"] == 0.0
+    assert projected["swap_used_gb"] == 0.0
 
 
 def test_elapsed_interval_accepts_a_zero_monotonic_origin(monkeypatch) -> None:
@@ -274,3 +296,112 @@ def test_probe_labels_carry_no_pids_paths_or_volume_names() -> None:
         probe = str(error["probe"])
         assert "/" not in probe and "\\" not in probe, probe
         assert not re.search(r":\d", probe), f"ordinals must be '#n', not a bare id: {probe}"
+
+
+def test_the_first_cpu_reading_is_not_published_as_a_measurement() -> None:
+    """psutil's priming value must never reach a sample. See #45.
+
+    This runs in a subprocess deliberately. psutil primes per process, so once
+    any earlier test in this file has called cpu_percent the bug is invisible
+    in-process: the first reading of a *new* Sampler is already valid. An
+    in-process test would pass against the broken code.
+
+    Verified to fail on the code before the fix, where a fresh process
+    reported `[33.3, 0.0]` on a machine at roughly 20%, and where
+    `status --seconds 4` printed CPU 0% on a busy machine.
+    """
+    import subprocess
+    import sys
+
+    program = (
+        "from whyslowpc.collector.sampler import collect;"
+        "s = collect(duration_s=2.0, interval_s=1.0);"
+        "print([x.get('cpu_pct') for x in s['samples']])"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        capture_output=True, text=True, timeout=120, check=True,
+    )
+    values = eval(result.stdout.strip())
+    assert values, "the collector produced no samples at all"
+    assert values[0] is None, (
+        "the first cpu_pct in a fresh process is psutil's priming value and "
+        f"must be None, not a number; got {values[0]!r}"
+    )
+    assert any(isinstance(v, (int, float)) for v in values[1:]), (
+        "every later sample was None, so this now hides real readings"
+    )
+
+
+# --- CPU busy arithmetic (#45) ----------------------------------------------
+# Deterministic, with synthetic cpu_times: the real probe cannot be asked for
+# a counter reset or a Linux field set on macOS.
+
+def _times(**fields: float):
+    """A stand-in for psutil's cpu_times namedtuple, with any field set."""
+    from collections import namedtuple
+    return namedtuple("scputimes", fields.keys())(**fields)
+
+
+def test_cpu_busy_counts_iowait_as_idle_not_busy() -> None:
+    """iowait is the CPU with nothing to run while waiting on I/O.
+
+    Counting it as busy reports a disk bottleneck as a CPU one, which is
+    exactly backwards for a tool whose job is naming the real cause.
+    """
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0, iowait=0.0)
+    after = _times(user=10.0, nice=0.0, system=0.0, idle=10.0, iowait=80.0)
+    # 100 ticks passed; 10 busy, 10 idle, 80 waiting on I/O.
+    assert _cpu_busy_pct(before, after) == 10.0
+
+
+def test_cpu_busy_does_not_double_count_guest_time() -> None:
+    """On Linux guest is already inside user, and guest_nice inside nice.
+
+    A plain sum() over the fields charges that time twice, inflating the
+    denominator and under-reporting load on any machine running VMs.
+    """
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0, guest=0.0, guest_nice=0.0)
+    after = _times(user=50.0, nice=0.0, system=0.0, idle=50.0, guest=40.0, guest_nice=0.0)
+    # Real total is 100 ticks (guest's 40 are part of user's 50), half busy.
+    assert _cpu_busy_pct(before, after) == 50.0
+    naive = 100.0 * (1 - 50.0 / sum(after))
+    assert round(naive, 2) != 50.0, "this fixture must actually expose the bug"
+
+
+def test_cpu_busy_is_unavailable_when_the_counter_does_not_move_forward() -> None:
+    """Suspend/resume, a counter reset, or a core going offline.
+
+    None of these is a measurement, and each would otherwise produce a
+    number: a negative delta clamps to 0%, which reads as an idle machine.
+    """
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=100.0, nice=0.0, system=0.0, idle=100.0)
+    assert _cpu_busy_pct(before, _times(user=100.0, nice=0.0, system=0.0, idle=100.0)) is None
+    assert _cpu_busy_pct(before, _times(user=1.0, nice=0.0, system=0.0, idle=1.0)) is None
+    assert _cpu_busy_pct(before, _times(user=100.0, nice=0.0, system=0.0, idle=90.0)) is None
+
+
+def test_cpu_busy_is_unavailable_without_a_comparable_pair() -> None:
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    macos = _times(user=1.0, nice=0.0, system=1.0, idle=8.0)
+    assert _cpu_busy_pct(None, macos) is None, "the first sample has no previous reading"
+    assert _cpu_busy_pct(macos, None) is None, "a failed probe is not a measurement"
+    linux = _times(user=1.0, nice=0.0, system=1.0, idle=8.0, iowait=0.0)
+    assert _cpu_busy_pct(macos, linux) is None, "field sets that differ cannot be differenced"
+
+
+def test_cpu_busy_on_the_macos_field_set() -> None:
+    """Only (user, nice, system, idle) exist here, so both Linux adjustments
+    must be no-ops rather than KeyErrors."""
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0)
+    after = _times(user=20.0, nice=5.0, system=5.0, idle=70.0)
+    assert _cpu_busy_pct(before, after) == 30.0
