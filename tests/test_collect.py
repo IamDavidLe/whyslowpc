@@ -190,11 +190,10 @@ def test_cli_surface() -> None:
     help_text = runner.invoke(app, ["--help"]).stdout
     for command in ("scan", "top", "ask", "report", "history", "service", "config"):
         assert command in help_text
-    # `ask`, `config` and `report` are wired; the rest belong to later issues.
-    for command in ("history", "service"):
-        result = runner.invoke(app, [command])
-        assert result.exit_code == 2
-        assert "Not implemented yet." in result.stdout
+    # `service` still belongs to a later issue; everything else is wired.
+    result = runner.invoke(app, ["service"])
+    assert result.exit_code == 2
+    assert "Not implemented yet." in result.stdout
 
 
 def test_ask_command_is_wired_to_the_ai_handler(monkeypatch) -> None:

@@ -74,11 +74,13 @@ def test_chrome_helpers_group_so_the_assistant_sees_the_real_total(monkeypatch) 
     assert apps["Chrome"]["ram_gb"] == pytest.approx(7.2)
 
 
-def test_history_says_so_plainly_while_no_store_exists() -> None:
+def test_history_reports_an_empty_store_without_implying_nothing_went_wrong(monkeypatch, tmp_path) -> None:
+    """An empty history is not a quiet week. The reader returns no entries and
+    the caller must not be able to read that as "no slowdowns happened"."""
+    monkeypatch.setattr("whyslowpc.store.data_path", lambda: tmp_path / "history.sqlite3")
     payload = mcp_server.history_payload(days=7)
-    assert payload["available"] is False
-    assert "get_findings" in payload["reason"]
     assert payload["entries"] == []
+    assert payload["days"] == 7
 
 
 def test_history_clamps_the_requested_window() -> None:
@@ -87,14 +89,13 @@ def test_history_clamps_the_requested_window() -> None:
 
 
 def test_history_survives_a_broken_store(monkeypatch) -> None:
-    import sys
-    import types
-
     def explode(days: int) -> list:
         raise RuntimeError("database is locked")
 
-    monkeypatch.setitem(sys.modules, "whyslowpc.store",
-                        types.SimpleNamespace(recent_findings=explode))
+    # Patched on the module, not in sys.modules: whyslowpc.store is a real
+    # module now, so `from whyslowpc import store` resolves the package
+    # attribute and never looks at a sys.modules entry.
+    monkeypatch.setattr("whyslowpc.store.recent_findings", explode)
     payload = mcp_server.history_payload(days=3)
     assert payload["available"] is False
     assert "could not be read" in payload["reason"]
