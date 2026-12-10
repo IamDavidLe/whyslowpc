@@ -190,24 +190,27 @@ def test_known_live_gap_is_either_satisfied_or_explained_by_capability(
         if capability is None or not capability.usable:
             expected.add(metric)
     expected.update(item for item in missing if item.startswith("capability:"))
-    # A capability being usable does not guarantee the metric was collected.
-    # disk_busy_pct is None on the first sample by construction (it is a delta
-    # and needs a previous reading), and the live fixture observes 0.35s, so a
-    # quiet runner can probe disk_busy_time successfully and still produce no
-    # usable sample. That is an observation gap, not a platform gap, and the
-    # test used to have no way to say so: it demanded the explanation be a
-    # missing *capability*, so CI went red on Ubuntu while the code was right.
+    # A capability being usable does not guarantee the rule can run.
     #
-    # Accepting it is only honest if it is checked rather than assumed, so the
-    # metric must be genuinely absent from every sample before it counts, and
-    # only the named delta metrics qualify. A blanket "any absent metric is
-    # acceptable" rule would hide a future collector regression: a metric that
-    # stopped being collected entirely would quietly become an excuse instead
-    # of a failure.
+    # disk_busy_pct is a delta: it needs a previous reading, so the first
+    # sample can never carry one. With n samples the best coverage any correct
+    # collector can reach is (n-1)/n, and disk_bottleneck asks for 0.8. The
+    # live fixture observes 0.35s at 0.05s intervals, so the sample count
+    # depends on how fast the runner is -- and at four samples the ceiling is
+    # 0.75, below the threshold. CI went red on a correct collector because the
+    # machine was slow, not because anything was broken.
+    #
+    # Excusing "coverage below threshold" outright would hide a real
+    # regression, so the test asks a narrower question: did the collector
+    # produce every reading it structurally could, and still fall short? If it
+    # did, the gap is the observation window. If it produced fewer than n-1,
+    # readings are genuinely missing and that is a failure.
     expected.update(
         item for item in missing
         if item in _DELTA_METRICS_NEEDING_TWO_SAMPLES
-        and _metric_absent_from_every_sample(live_snapshot, item)
+        and _delta_coverage_is_structurally_capped(
+            live_snapshot, RULE_REQUIREMENTS[rule], item, live_capabilities,
+        )
     )
     assert set(missing) & expected, _failure(
         rule, missing, live_snapshot,
@@ -215,26 +218,133 @@ def test_known_live_gap_is_either_satisfied_or_explained_by_capability(
 
 
 #: Metrics that are a difference between two readings, so the first sample
-#: cannot carry one by construction. With a 0.35s fixture on a quiet runner
-#: there may be no usable pair at all, which is an observation gap rather
-#: than a platform gap. Nothing else may be excused this way, and adding to
-#: this set should require the same reasoning.
+#: cannot carry one by construction. Nothing else may be excused this way,
+#: and adding to this set should require the same reasoning.
 _DELTA_METRICS_NEEDING_TWO_SAMPLES = frozenset({"disk_busy_pct"})
 
 
-def _metric_absent_from_every_sample(snapshot: dict[str, Any], metric: str) -> bool:
-    """True when no sample carries a usable value for this metric.
+def _delta_coverage_is_structurally_capped(
+    snapshot: dict[str, Any], requirement: RuleRequirement, metric: str,
+    capabilities: Mapping[str, Capability],
+) -> bool:
+    """True when a delta metric produced every reading it could and still fell
+    short of the rule's own ``min_sample_coverage``.
 
-    Deliberately strict: one real reading anywhere in the window means the
-    metric was collectable, so reporting it as missing is a bug worth failing
-    on. This only excuses a metric that is absent throughout.
+    The threshold is read from the requirement rather than hard-coded, so
+    tightening a rule cannot silently widen this excuse.
+
+    Returns False -- meaning "not excused" -- in the two cases that matter:
+
+    * A required capability is unusable. That is a platform gap and it is
+      explained by the capability itself, not by the observation window.
+    * Fewer than ``n-1`` samples carry a reading. A correct collector emits
+      one for every sample after the first, since a quiet disk still yields a
+      genuine ``0.0``. Missing readings beyond the first sample mean the
+      collector regressed, and that must fail.
     """
-    name = metric.split(".")[-1]
+    for name in requirement.required_capabilities:
+        capability = capabilities.get(name)
+        if capability is None or not capability.usable:
+            return False
     samples = snapshot.get("samples")
-    if not isinstance(samples, list) or not samples:
+    samples = [item for item in samples if isinstance(item, dict)] if isinstance(samples, list) else []
+    if len(samples) < 2:
+        # One sample can never carry a delta, so the window is the whole story.
         return True
-    return all(
-        not isinstance(sample.get(name), (int, float))
-        for sample in samples
-        if isinstance(sample, dict)
+    present = sum(any(_available(value) for value in _values(sample, [metric]))
+                  for sample in samples)
+    achievable = len(samples) - 1
+    if present < achievable:
+        return False
+    return present / len(samples) < requirement.min_sample_coverage
+
+
+# --- the disk_busy_pct coverage exception -----------------------------------
+# Deterministic: the live collector cannot be asked for a chosen sample count
+# or a chosen capability state, and that is exactly what decides this logic.
+
+_DISK = RULE_REQUIREMENTS["disk_bottleneck"]
+_DISK_USABLE = {"disk_busy_time": Capability.available(
+    "disk_busy_time", detail="Test supplied a verified disk busy-time signal.")}
+_DISK_UNUSABLE = {"disk_busy_time": Capability.missing(
+    "disk_busy_time", detail="Test withheld the disk busy-time signal.")}
+
+
+def _disk_snapshot(*values: float | None) -> dict[str, Any]:
+    return {"samples": [
+        {"t": f"2026-12-08T12:00:{index:02d}+00:00", "disk_busy_pct": value}
+        for index, value in enumerate(values)
+    ]}
+
+
+def _capped(snapshot: dict[str, Any], capabilities: Mapping[str, Capability]) -> bool:
+    return _delta_coverage_is_structurally_capped(
+        snapshot, _DISK, "disk_busy_pct", capabilities)
+
+
+def test_no_disk_readings_at_all_is_a_collector_regression_not_a_window_gap() -> None:
+    """The capability works, so every sample after the first owed a reading.
+
+    None of them produced one. That is the regression this exception must not
+    be allowed to hide.
+    """
+    snapshot = _disk_snapshot(None, None, None, None, None, None)
+    assert _capped(snapshot, _DISK_USABLE) is False
+
+
+def test_one_usable_reading_short_of_coverage_is_still_a_regression() -> None:
+    """Five samples owed a reading and one arrived.
+
+    This is the case the previous implementation got wrong in the other
+    direction: it excused the gap because it only asked whether the metric was
+    absent *everywhere*, and one real value is not nowhere.
+    """
+    snapshot = _disk_snapshot(None, 10.0, None, None, None, None)
+    assert _capped(snapshot, _DISK_USABLE) is False
+
+
+def test_every_achievable_reading_present_but_still_under_threshold() -> None:
+    """Four samples, three readings: the ceiling is 0.75 against a 0.8 demand.
+
+    The collector did everything it could. The shortfall is the observation
+    window, and this is the only shape that earns the excuse.
+    """
+    snapshot = _disk_snapshot(None, 10.0, 20.0, 30.0)
+    assert 3 / 4 < _DISK.min_sample_coverage, "fixture must sit under the threshold"
+    assert _capped(snapshot, _DISK_USABLE) is True
+
+
+def test_enough_usable_readings_is_not_excused() -> None:
+    """Five samples, four readings: coverage 0.8 meets the threshold exactly.
+
+    Nothing to excuse, so a failure here would be a real one.
+    """
+    snapshot = _disk_snapshot(None, 10.0, 20.0, 30.0, 40.0)
+    assert 4 / 5 >= _DISK.min_sample_coverage
+    assert _capped(snapshot, _DISK_USABLE) is False
+
+
+def test_genuine_zero_readings_count_as_measurements() -> None:
+    """An idle disk reports 0.0, which is a measurement and not a gap.
+
+    Treating 0.0 as missing would make a quiet machine look unmeasured, and
+    coverage would collapse exactly when the disk is behaving.
+    """
+    snapshot = _disk_snapshot(None, 0.0, 0.0, 0.0, 0.0)
+    assert _capped(snapshot, _DISK_USABLE) is False, "0.0 is data, so coverage is met"
+    assert unmet_requirements(snapshot, (_DISK,), _DISK_USABLE) == [], (
+        "the rule itself must also accept zeroes as coverage"
     )
+
+
+def test_unavailable_capability_is_a_platform_gap_not_a_window_gap() -> None:
+    """With no disk busy-time signal the metric is explained by the capability.
+
+    The distinction matters: the capability branch names the real reason, and
+    routing it through the observation-window excuse would report a permanent
+    platform limit as a timing artefact.
+    """
+    snapshot = _disk_snapshot(None, None, None, None, None, None)
+    assert _capped(snapshot, _DISK_UNUSABLE) is False
+    missing = dict(unmet_requirements(snapshot, (_DISK,), _DISK_UNUSABLE))["disk_bottleneck"]
+    assert "capability:disk_busy_time" in missing
