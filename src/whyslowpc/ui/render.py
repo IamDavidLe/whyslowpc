@@ -263,7 +263,7 @@ def finding_detail(view: HealthView, selected: int = 0) -> RenderableType:
     selected = max(0, min(selected, len(rows) - 1))
     title, status, detail = rows[selected]
     out = Table.grid(padding=(0, 1))
-    out.add_column(width=16, style=STYLE["muted"])
+    out.add_column(width=12, style=STYLE["muted"])
     out.add_column(ratio=1, overflow="fold")
     out.add_row("", Text(title.upper(), style=style_for(status)))
     for field, value in detail:
