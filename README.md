@@ -150,6 +150,22 @@ Tests use recorded snapshots in `tests/fixtures/`, so no test needs a genuinely 
 none of them touch the network. Nothing in the suite writes to your real application data
 folder: `tests/conftest.py` redirects it for every test.
 
+### The specifications
+
+Four documents in `notes/` govern this project, and a change that contradicts one is wrong
+even if the tests pass. Read the relevant one before changing anything it covers:
+
+| File | Read it before changing |
+|---|---|
+| `notes/product-vision.md` | What the tool is for, and what it must never claim |
+| `notes/architecture-rule.md` | Collectors, rules, AI behaviour, process boundaries |
+| `notes/ui.md` | Any screen, report, prompt or log |
+| `notes/fixing-problem.md` | Delivery order, ownership, and what is blocked on what |
+
+The rule they share, and the one worth memorising: **never turn missing data into
+"healthy."** A metric this computer cannot measure is reported as not checked, with a
+reason — never as zero, and never silently dropped.
+
 ### What CI checks
 
 A pull request runs the full Python matrix (3.10 to 3.13) on Ubuntu and Windows, and **one**

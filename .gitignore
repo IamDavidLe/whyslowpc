@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# A generated report describes the machine it was run on. Harmless to keep
+# locally, but it is not project source and must never be committed by
+# accident from a developer's own computer.
+whyslowpc-report.html
+*-report.html
+
+# tomville:start (local, generated; managed by tmv)
+/.tomville/*
+!/.tomville/ville.toml
+/notes/timeline/
+# tomville:end
