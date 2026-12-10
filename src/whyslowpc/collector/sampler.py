@@ -100,6 +100,52 @@ def _platform_module(errors: deque[dict[str, str]]) -> Any:
                 lambda: importlib.import_module(f"whyslowpc.collector.{name}"))
 
 
+def _cpu_busy_pct(previous: Any, current: Any) -> float | None:
+    """Percent of CPU time that was not idle, from two cpu_times readings.
+
+    Returns None rather than a number whenever the pair cannot support an
+    honest answer: no previous reading, a probe failure, a field set that
+    changed shape, or a counter that did not move forward.
+
+    Two platform details decide the arithmetic:
+
+    * ``iowait`` is time the CPU had nothing to run while waiting on I/O. It
+      is not the CPU being busy. Charging it as busy reports a disk
+      bottleneck as a CPU one, which is the opposite of this tool's job. It
+      is counted as idle, and it only exists on Linux.
+    * ``guest`` is already included in ``user`` and ``guest_nice`` in
+      ``nice`` on Linux, so a plain ``sum()`` over the fields charges that
+      time twice and deflates the resulting percentage.
+
+    macOS exposes only (user, nice, system, idle), so both adjustments are
+    no-ops there. ``.get`` with a default is what keeps one formula correct
+    on every platform.
+    """
+    if previous is None or current is None:
+        return None
+    try:
+        before = dict(zip(previous._fields, previous, strict=True))
+        after = dict(zip(current._fields, current, strict=True))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if set(before) != set(after):
+        return None
+
+    def _total(values: dict[str, float]) -> float:
+        return sum(values.values()) - values.get("guest", 0.0) - values.get("guest_nice", 0.0)
+
+    def _idle(values: dict[str, float]) -> float:
+        return values.get("idle", 0.0) + values.get("iowait", 0.0)
+
+    total_delta = _total(after) - _total(before)
+    idle_delta = _idle(after) - _idle(before)
+    # A suspend/resume, a counter reset, or a CPU that went offline can all
+    # move these backwards. None of them is a measurement.
+    if total_delta <= 0 or idle_delta < 0 or idle_delta > total_delta:
+        return None
+    return round(min(100.0, max(0.0, 100.0 * (total_delta - idle_delta) / total_delta)), 2)
+
+
 def _error(errors: deque[dict[str, str]], probe: str, exc: Exception) -> None:
     error = {"probe": probe, "reason": f"{type(exc).__name__}: {exc}"}
     if error not in errors:
@@ -146,6 +192,7 @@ class Sampler:
         self._previous_time: float | None = None
         self._previous_disk: Any = None
         self._previous_cpu_times: Any = None
+        self._previous_per_core_times: Any = None
         self._previous_net: Any = None
         self._previous_proc_io: dict[int, int] = {}
         self._system_mount: str | None = None
@@ -211,14 +258,26 @@ class Sampler:
         # rates already work here. The first sample has no previous reading and
         # so reports None -- not measured, which is true -- rather than 0.
         cpu_times = _try(errors, "cpu", None, psutil.cpu_times)
-        cpu_pct = None
-        if cpu_times is not None and self._previous_cpu_times is not None:
-            busy_delta = sum(cpu_times) - sum(self._previous_cpu_times)
-            idle_delta = cpu_times.idle - self._previous_cpu_times.idle
-            if busy_delta > 0:
-                cpu_pct = round(min(100.0, max(0.0, 100.0 * (1 - idle_delta / busy_delta))), 2)
+        cpu_pct = _cpu_busy_pct(self._previous_cpu_times, cpu_times)
         self._previous_cpu_times = cpu_times
-        per_core = _try(errors, "per_core", [], lambda: psutil.cpu_percent(interval=None, percpu=True))
+
+        # Per-core gets the same treatment, for the same reason: its first
+        # psutil.cpu_percent reading was the priming value too, so an idle
+        # core and an unmeasured one were indistinguishable. An empty list
+        # means "not measured yet", which every caller already handles.
+        per_core_times = _try(errors, "per_core", None,
+                              lambda: psutil.cpu_times(percpu=True))
+        per_core: list[float] = []
+        previous_cores = self._previous_per_core_times
+        if (per_core_times is not None and previous_cores is not None
+                and len(per_core_times) == len(previous_cores)):
+            values = [_cpu_busy_pct(was, now) for was, now
+                      in zip(previous_cores, per_core_times, strict=True)]
+            # All-or-nothing: a partial list would silently renumber the
+            # cores, so one unreadable core makes the whole reading absent.
+            if all(value is not None for value in values):
+                per_core = [value for value in values if value is not None]
+        self._previous_per_core_times = per_core_times
         result: dict[str, Any] = {
             "t": collected_at, "per_core": per_core,
             "disk_free_pct": {}, "disk_free_gb": {},

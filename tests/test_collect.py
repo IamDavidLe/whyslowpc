@@ -159,10 +159,13 @@ def test_legacy_projection_is_lossy_until_issue_24() -> None:
     )
     assert projected["disk_busy_pct"] is None
     assert projected["cpu_mhz"] is None
-    # Still lossy, and tracked. Listed explicitly so the set cannot grow
+    # Still lossy, and tracked in #52. Listed in full so the set cannot grow
     # unnoticed and so removing one is a visible change to this assertion.
     assert projected["net_recv_bps"] == 0.0
+    assert projected["net_sent_bps"] == 0.0
     assert projected["ram_pct"] == 0.0
+    assert projected["ram_used_gb"] == 0.0
+    assert projected["swap_used_gb"] == 0.0
 
 
 def test_elapsed_interval_accepts_a_zero_monotonic_origin(monkeypatch) -> None:
@@ -328,3 +331,77 @@ def test_the_first_cpu_reading_is_not_published_as_a_measurement() -> None:
     assert any(isinstance(v, (int, float)) for v in values[1:]), (
         "every later sample was None, so this now hides real readings"
     )
+
+
+# --- CPU busy arithmetic (#45) ----------------------------------------------
+# Deterministic, with synthetic cpu_times: the real probe cannot be asked for
+# a counter reset or a Linux field set on macOS.
+
+def _times(**fields: float):
+    """A stand-in for psutil's cpu_times namedtuple, with any field set."""
+    from collections import namedtuple
+    return namedtuple("scputimes", fields.keys())(**fields)
+
+
+def test_cpu_busy_counts_iowait_as_idle_not_busy() -> None:
+    """iowait is the CPU with nothing to run while waiting on I/O.
+
+    Counting it as busy reports a disk bottleneck as a CPU one, which is
+    exactly backwards for a tool whose job is naming the real cause.
+    """
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0, iowait=0.0)
+    after = _times(user=10.0, nice=0.0, system=0.0, idle=10.0, iowait=80.0)
+    # 100 ticks passed; 10 busy, 10 idle, 80 waiting on I/O.
+    assert _cpu_busy_pct(before, after) == 10.0
+
+
+def test_cpu_busy_does_not_double_count_guest_time() -> None:
+    """On Linux guest is already inside user, and guest_nice inside nice.
+
+    A plain sum() over the fields charges that time twice, inflating the
+    denominator and under-reporting load on any machine running VMs.
+    """
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0, guest=0.0, guest_nice=0.0)
+    after = _times(user=50.0, nice=0.0, system=0.0, idle=50.0, guest=40.0, guest_nice=0.0)
+    # Real total is 100 ticks (guest's 40 are part of user's 50), half busy.
+    assert _cpu_busy_pct(before, after) == 50.0
+    naive = 100.0 * (1 - 50.0 / sum(after))
+    assert round(naive, 2) != 50.0, "this fixture must actually expose the bug"
+
+
+def test_cpu_busy_is_unavailable_when_the_counter_does_not_move_forward() -> None:
+    """Suspend/resume, a counter reset, or a core going offline.
+
+    None of these is a measurement, and each would otherwise produce a
+    number: a negative delta clamps to 0%, which reads as an idle machine.
+    """
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=100.0, nice=0.0, system=0.0, idle=100.0)
+    assert _cpu_busy_pct(before, _times(user=100.0, nice=0.0, system=0.0, idle=100.0)) is None
+    assert _cpu_busy_pct(before, _times(user=1.0, nice=0.0, system=0.0, idle=1.0)) is None
+    assert _cpu_busy_pct(before, _times(user=100.0, nice=0.0, system=0.0, idle=90.0)) is None
+
+
+def test_cpu_busy_is_unavailable_without_a_comparable_pair() -> None:
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    macos = _times(user=1.0, nice=0.0, system=1.0, idle=8.0)
+    assert _cpu_busy_pct(None, macos) is None, "the first sample has no previous reading"
+    assert _cpu_busy_pct(macos, None) is None, "a failed probe is not a measurement"
+    linux = _times(user=1.0, nice=0.0, system=1.0, idle=8.0, iowait=0.0)
+    assert _cpu_busy_pct(macos, linux) is None, "field sets that differ cannot be differenced"
+
+
+def test_cpu_busy_on_the_macos_field_set() -> None:
+    """Only (user, nice, system, idle) exist here, so both Linux adjustments
+    must be no-ops rather than KeyErrors."""
+    from whyslowpc.collector.sampler import _cpu_busy_pct
+
+    before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0)
+    after = _times(user=20.0, nice=5.0, system=5.0, idle=70.0)
+    assert _cpu_busy_pct(before, after) == 30.0
