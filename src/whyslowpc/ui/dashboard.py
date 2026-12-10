@@ -182,7 +182,7 @@ class Dashboard(App[None]):
         table = self.query_one("#proc_table", DataTable)
         # No PID column. notes/ui.md forbids it outright, and the view model
         # carries no PID to put in one even if a column were added here.
-        table.add_column("#", width=3)
+        table.add_column("REF", width=5)
         table.add_column("PROCESS", width=26)
         table.add_column("CPU% ↓", width=8)
         table.add_column("RAM", width=8)
@@ -241,10 +241,11 @@ class Dashboard(App[None]):
         self.query_one("#ask_log", Static).update(render.conversation(self._turns))
 
     def _paint_table(self, view: HealthView) -> None:
-        """Rebuild the process table, keeping the user's row under the cursor.
+        """Rebuild the process table without retargeting a selected process.
 
-        The row key is the rank, so a redraw that reorders processes does not
-        silently move the selection onto a different process.
+        Rows use a session-only opaque key, not their changing ordinal rank.
+        The REF column remains the per-scan ``process #N`` reference used by
+        Selection; it is intentionally not a sort position.
         """
         table = self.query_one("#proc_table", DataTable)
         keep = self._selected_key

@@ -304,6 +304,29 @@ def test_process_row_tokens_survive_reorder_and_distinguish_duplicate_names() ->
     assert next(row for row in reordered if row["key"] == selected)["name"] == first[0]["name"]
 
 
+def test_dashboard_refresh_keeps_cursor_on_selected_process_after_reorder() -> None:
+    import asyncio
+
+    from textual.widgets import DataTable
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    snapshot = _busy_snapshot()
+    app = Dashboard(_StubSampler(snapshot), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            original = app._view.all_processes[0]
+            app.select_key(original["key"])
+            snapshot["samples"][0]["procs"] = list(reversed(snapshot["samples"][0]["procs"]))
+            app.refresh_view()
+            table = app.query_one("#proc_table", DataTable)
+            assert table.get_row_at(table.cursor_row)[1] == original["name"]
+
+    asyncio.run(drive())
+
+
 def test_process_row_token_never_reaches_ai_or_rendered_exports() -> None:
     from whyslowpc.ui.tabs import AskRequest, Selection
 
