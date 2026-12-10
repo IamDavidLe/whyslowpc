@@ -109,6 +109,9 @@ class Dashboard(App[None]):
         ("down", "finding(1)", "Next finding"),
         ("up", "finding(-1)", "Previous finding"),
         ("r", "refresh_now", "Refresh"),
+        ("c", "sort_cpu", "Sort CPU"),
+        ("m", "sort_memory", "Sort memory"),
+        ("slash", "search_processes", "Search"),
         ("q", "quit", "Quit"),
     ]
 
@@ -126,6 +129,9 @@ class Dashboard(App[None]):
         self._ask = ask
         self._view: HealthView | None = None
         self._selection: Selection | None = None
+        self._selected_key: str | None = None
+        self._process_sort = "cpu_pct"
+        self._process_search = ""
         self._turns: tuple[tuple[str, str], ...] = ()
         #: Which finding the Diagnostics tab has open. An index, not an
         #: object: the view is rebuilt every two seconds, so holding a
@@ -148,6 +154,7 @@ class Dashboard(App[None]):
                         "Every process the scan kept, by CPU. "
                         "Click a row (or press Enter) to ask about it.",
                         classes="block", id="processes_hint")
+                    yield Input(placeholder="Search processes", id="process_search", disabled=True)
                     yield DataTable(id="proc_table", cursor_type="row", zebra_stripes=False)
                 with VerticalScroll(id="proc_right"):
                     yield Static(id="proc_detail", classes="panel")
@@ -176,7 +183,7 @@ class Dashboard(App[None]):
         # carries no PID to put in one even if a column were added here.
         table.add_column("#", width=3)
         table.add_column("PROCESS", width=26)
-        table.add_column("CPU%", width=8)
+        table.add_column("CPU% ↓", width=8)
         table.add_column("RAM", width=8)
         self._apply_width()
         self.refresh_view()
@@ -234,9 +241,14 @@ class Dashboard(App[None]):
         silently move the selection onto a different process.
         """
         table = self.query_one("#proc_table", DataTable)
-        keep = table.cursor_row
+        keep = self._selected_key
         table.clear()
-        for row in view.all_processes:
+        rows = [row for row in view.all_processes if self._process_search.casefold() in str(row["name"]).casefold()]
+        rows.sort(key=lambda row: float(row[self._process_sort])
+                  if isinstance(row.get(self._process_sort), (int, float)) else -1.0,
+                  reverse=True)
+        found = False
+        for index, row in enumerate(rows):
             cpu = row.get("cpu_pct")
             ram = row.get("ram_gb")
             table.add_row(
@@ -244,20 +256,28 @@ class Dashboard(App[None]):
                 row["name"],
                 f"{cpu:.1f}" if isinstance(cpu, (int, float)) else "—",
                 f"{ram:.1f}G" if isinstance(ram, (int, float)) else "—",
-                key=str(row["rank"]),
+                key=str(row["key"]),
             )
-        if keep and 0 < keep < table.row_count:
-            table.move_cursor(row=keep)
+            if keep == row["key"]:
+                table.move_cursor(row=index)
+                found = True
+        if keep and not found:
+            self._selected_key = None
+            self._selection = None
 
     # -- events -----------------------------------------------------------
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """A click or Enter on a process row: select it and open ASK."""
-        self.select_rank(int(str(event.row_key.value)))
-        self.query_one("#tabs", TabbedContent).active = "ask"
-        self.query_one("#question", Input).focus()
+        self.select_key(str(event.row_key.value))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "process_search":
+            self._process_search = event.value
+            self._paint()
+            event.input.disabled = True
+            self.query_one("#proc_table", DataTable).focus()
+            return
         question = event.value.strip()
         if not question:
             return
@@ -268,6 +288,20 @@ class Dashboard(App[None]):
 
     def action_show(self, tab_id: str) -> None:
         self.query_one("#tabs", TabbedContent).active = tab_id
+
+    def action_sort_cpu(self) -> None:
+        self._process_sort = "cpu_pct"
+        self._paint()
+
+    def action_sort_memory(self) -> None:
+        self._process_sort = "ram_gb"
+        self._paint()
+
+    def action_search_processes(self) -> None:
+        if self.query_one("#tabs", TabbedContent).active == "processes":
+            search = self.query_one("#process_search", Input)
+            search.disabled = False
+            search.focus()
 
     def action_finding(self, delta: int) -> None:
         """Move the Diagnostics selection. A no-op on every other tab.
@@ -302,6 +336,19 @@ class Dashboard(App[None]):
                 cpu_pct=row.get("cpu_pct"),
                 ram_gb=row.get("ram_gb"),
             )
+        self._paint()
+        return self._selection
+
+    def select_key(self, key: str) -> Selection | None:
+        view = self._view
+        row = next((item for item in view.all_processes if item.get("key") == key), None) if view else None
+        if row is None:
+            self._selection = None
+            self._selected_key = None
+        else:
+            self._selected_key = key
+            self._selection = Selection(rank=int(row["rank"]), name=str(row["name"]),
+                                        cpu_pct=row.get("cpu_pct"), ram_gb=row.get("ram_gb"))
         self._paint()
         return self._selection
 

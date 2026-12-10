@@ -450,6 +450,20 @@ def test_focus_decides_whether_a_key_types_or_acts() -> None:
             assert acting.query_one("#tabs", TabbedContent).active == "ask", (
                 "with the table focused the number keys must still switch tabs"
             )
+            search = acting.query_one("#process_search", Input)
+            assert acting.focused is not search
+            assert search.value == ""
+            acting.action_show("processes")
+            await pilot.press("/")
+            await pilot.pause()
+            assert acting.focused is search
+            await pilot.press("5")
+            await pilot.pause()
+            assert search.value == "5"
+            assert acting.query_one("#tabs", TabbedContent).active == "processes"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert acting.focused is acting.query_one("#proc_table", DataTable)
             await pilot.press("q")
             await pilot.pause()
             assert not acting.is_running, "'q' must quit when no text box has focus"

@@ -8,7 +8,9 @@ place and cannot drift between the dashboard, diagnose, chat and watch.
 
 from __future__ import annotations
 
+import hashlib
 import platform
+import secrets
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +31,10 @@ _PROBE_FOR_METRIC = {
     # check below. Locked by a test against the collector's real labels.
     "disk_busy_pct": "disk_busy",
 }
+
+# Session-only opaque process identity.  It never leaves this view-model row:
+# dashboard uses it only to retain a cursor across refreshes.
+_PROCESS_KEY_SALT = secrets.token_bytes(16)
 
 
 @dataclass(frozen=True)
@@ -173,6 +179,9 @@ def _safe_rows(latest: dict[str, Any], limit: int = 15) -> list[dict[str, Any]]:
         if isinstance(proc, dict):
             rows.append({
                 "rank": rank + 1,
+                "key": hashlib.blake2s(
+                    str(proc.get("pid", "")).encode(), key=_PROCESS_KEY_SALT, digest_size=8,
+                ).hexdigest(),
                 "name": safe_name(proc.get("name")),
                 "cpu_pct": proc.get("cpu_pct"),
                 "ram_gb": proc.get("ram_gb"),
