@@ -8,7 +8,12 @@ from typer.testing import CliRunner
 
 from whyslowpc.cli import app
 from whyslowpc.collector import Sampler, collect
-from whyslowpc.collector.sampler import _validated_measurements, legacy_snapshot
+from whyslowpc.collector.sampler import (
+    _METRIC_UNITS,
+    _NULLABLE_METRICS,
+    _validated_measurements,
+    legacy_snapshot,
+)
 from whyslowpc.config import Settings, _toml_scalar, load, save
 
 
@@ -134,18 +139,12 @@ def test_measurement_accessors_preserve_unavailable_status(monkeypatch) -> None:
         sampler.latest_measurements["cpu_pct"] = metric  # type: ignore[index]
 
 
-def test_legacy_projection_is_lossy_until_issue_24() -> None:
-    """The remaining compatibility zeros, and the metrics that escaped them.
+def test_legacy_projection_preserves_every_unavailable_metric() -> None:
+    """The compatibility dict must retain absence for every measured value.
 
-    #24 has since merged, so the payload can express not_checked and this
-    projection is no longer the only story. cpu_pct left the lossy set when
-    the priming-value bug (#45) was fixed: psutil's first reading in a process
-    is meaningless, so it is not published, and flattening that absence to 0.0
-    reported an idle machine on a busy one.
-
-    net_recv_bps is still flattened. That is a real remaining defect, not a
-    decision, and it is what this test now pins: a reader should see exactly
-    which metrics still turn missing into zero.
+    A failed swap probe used to be published as 0.0, causing memory_pressure
+    to reason about a healthy-looking value rather than return not_checked.
+    Every metric now keeps its unavailable state through the projection.
     """
     measurements = _validated_measurements(
         {"cpu_pct": None, "ram_pct": None, "ram_used_gb": None, "swap_used_gb": None,
@@ -155,18 +154,12 @@ def test_legacy_projection_is_lossy_until_issue_24() -> None:
     )
     assert not measurements["cpu_pct"].is_available
     projected = legacy_snapshot(measurements)
-    assert projected["cpu_pct"] is None, (
-        "an unmeasured CPU must not be published as 0% -- see #45"
-    )
-    assert projected["disk_busy_pct"] is None
-    assert projected["cpu_mhz"] is None
-    # Still lossy, and tracked in #52. Listed in full so the set cannot grow
-    # unnoticed and so removing one is a visible change to this assertion.
-    assert projected["net_recv_bps"] == 0.0
-    assert projected["net_sent_bps"] == 0.0
-    assert projected["ram_pct"] == 0.0
-    assert projected["ram_used_gb"] == 0.0
-    assert projected["swap_used_gb"] == 0.0
+    assert all(value is None for value in projected.values())
+
+
+def test_all_legacy_metrics_preserve_unavailability() -> None:
+    """A new measured field must opt into absence, or document why it cannot."""
+    assert set(_METRIC_UNITS) - _NULLABLE_METRICS == set()
 
 
 def test_elapsed_interval_accepts_a_zero_monotonic_origin(monkeypatch) -> None:

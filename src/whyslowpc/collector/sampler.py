@@ -1,8 +1,8 @@
 """Five-second sampler and bounded ten-minute history.
 
-``legacy_snapshot`` is a compatibility projection scheduled for deletion in
-#24.  Until then, probes are validated into ``Measurement`` objects first and
-the historic dict shape is derived from that single source of truth.
+``legacy_snapshot`` is a compatibility projection. Probes are validated into
+``Measurement`` objects first and the historic dict shape is derived from that
+single source of truth without replacing unavailable measurements with zero.
 """
 
 import importlib
@@ -27,7 +27,10 @@ GIB = 1024 ** 3
 # priming value and is deliberately not published. Without it here,
 # legacy_snapshot flattens the absence to 0.0 and the dashboard reports an
 # idle machine -- which is precisely the failure this project exists to stop.
-_NULLABLE_METRICS = frozenset({"cpu_pct", "disk_busy_pct", "temp_c", "cpu_mhz", "cpu_mhz_base"})
+_NULLABLE_METRICS = frozenset({
+    "cpu_pct", "ram_pct", "ram_used_gb", "swap_used_gb", "disk_busy_pct",
+    "net_sent_bps", "net_recv_bps", "temp_c", "cpu_mhz", "cpu_mhz_base",
+})
 
 _METRIC_UNITS = {
     "cpu_pct": "percent",
@@ -78,16 +81,15 @@ def _validated_measurements(values: dict[str, Any], collected_at: str) -> dict[s
 
 
 def legacy_snapshot(measurements: dict[str, Measurement]) -> dict[str, float | None]:
-    """Project validated metrics to the historic sample dict, lossily until #24."""
+    """Project validated metrics to the historic sample dict without fabricating zeroes."""
     projected: dict[str, float | None] = {}
     for name, measurement in measurements.items():
         if measurement.is_available:
             projected[name] = measurement.require()
         elif name in _NULLABLE_METRICS:
             projected[name] = None
-        else:
-            # Existing rules cannot express ``not_checked`` until #23/#24.
-            projected[name] = 0.0
+        else:  # pragma: no cover - the test below locks this set to all metrics.
+            projected[name] = None
     return projected
 
 

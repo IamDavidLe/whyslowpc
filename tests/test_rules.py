@@ -169,6 +169,19 @@ def test_short_runaway_scan_reports_only_its_short_observation_window() -> None:
     assert result.missing_metrics == ("observation_duration_s",)
 
 
+def test_missing_swap_measurement_is_not_checked_not_healthy() -> None:
+    """A failed swap probe must not become a fabricated 0.0 in memory_pressure."""
+    partial = snapshot("memory_pressure")
+    for sample in partial["samples"]:
+        sample["swap_used_gb"] = None
+
+    result = {item.rule: item for item in analyze_results(partial)}["memory_pressure"]
+
+    assert result.outcome == "not_checked"
+    assert result.missing_metrics == ("swap_used_gb",)
+    assert result.reason
+
+
 def test_capability_set_is_injected_without_platform_probes() -> None:
     fixture = snapshot("disk_bottleneck")
     absent = {result.rule: result for result in analyze_results(fixture)}
