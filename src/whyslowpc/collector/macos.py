@@ -36,3 +36,23 @@ def temperature_c() -> None:
 
 def net_link_mbps() -> None:
     return None
+
+
+def _sysctl(key: str) -> str | None:
+    result = subprocess.run(
+        ["sysctl", "-n", key],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=2,
+    )
+    return " ".join(result.stdout.split()) or None
+
+
+def cpu_model() -> str | None:
+    """Return the macOS CPU brand string, falling back to hardware model."""
+    try:
+        model = _sysctl("machdep.cpu.brand_string")
+    except subprocess.CalledProcessError:
+        model = None
+    return model or _sysctl("hw.model")

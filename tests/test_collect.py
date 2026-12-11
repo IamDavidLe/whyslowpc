@@ -456,3 +456,183 @@ def test_cpu_busy_on_the_macos_field_set() -> None:
     before = _times(user=0.0, nice=0.0, system=0.0, idle=0.0)
     after = _times(user=20.0, nice=5.0, system=5.0, idle=70.0)
     assert _cpu_busy_pct(before, after) == 30.0
+
+
+# --- CPU model probes (#15) -------------------------------------------------
+
+def test_macos_cpu_model_prefers_brand_string_with_explicit_args(monkeypatch) -> None:
+    from whyslowpc.collector import macos
+
+    seen: dict[str, object] = {}
+
+    def fake_run(args, **kwargs):
+        seen.update(args=args, **kwargs)
+        return NS(stdout="Apple M2 Pro\n")
+
+    monkeypatch.setattr(macos.subprocess, "run", fake_run)
+    assert macos.cpu_model() == "Apple M2 Pro"
+    assert seen["args"] == ["sysctl", "-n", "machdep.cpu.brand_string"]
+    assert seen["timeout"] == 2
+    assert seen["check"] is True
+    assert "shell" not in seen
+
+
+def test_macos_cpu_model_falls_back_to_hw_model(monkeypatch) -> None:
+    import subprocess
+
+    from whyslowpc.collector import macos
+
+    calls: list[list[str]] = []
+
+    def fail_brand(args, **kwargs):
+        calls.append(args)
+        if args[-1] == "machdep.cpu.brand_string":
+            raise subprocess.CalledProcessError(1, args)
+        return NS(stdout="MacBookPro18,1\n")
+
+    monkeypatch.setattr(macos.subprocess, "run", fail_brand)
+    assert macos.cpu_model() == "MacBookPro18,1"
+    assert calls == [
+        ["sysctl", "-n", "machdep.cpu.brand_string"],
+        ["sysctl", "-n", "hw.model"],
+    ]
+
+    def empty_brand(args, **kwargs):
+        stdout = "  \n" if args[-1] == "machdep.cpu.brand_string" else "Mac14,2\n"
+        return NS(stdout=stdout)
+
+    monkeypatch.setattr(macos.subprocess, "run", empty_brand)
+    assert macos.cpu_model() == "Mac14,2"
+
+
+def test_macos_cpu_model_propagates_failure_when_fallback_fails(monkeypatch) -> None:
+    import subprocess
+
+    from whyslowpc.collector import macos
+
+    def always_fail(args, **kwargs):
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(macos.subprocess, "run", always_fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        macos.cpu_model()
+
+
+def test_windows_cpu_model_reads_processor_name_string(monkeypatch) -> None:
+    import sys
+    import types
+
+    from whyslowpc.collector import windows
+
+    opened: list[tuple[object, str]] = []
+    queried: list[str] = []
+    sentinel_hive = object()
+
+    class FakeKey:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def open_key(hive, key_path):
+        opened.append((hive, key_path))
+        return FakeKey()
+
+    def query_value_ex(key, value_name):
+        queried.append(value_name)
+        return ("  11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz  \x00", 1)
+
+    fake_winreg = types.SimpleNamespace(
+        HKEY_LOCAL_MACHINE=sentinel_hive,
+        OpenKey=open_key,
+        QueryValueEx=query_value_ex,
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    assert windows.cpu_model() == "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz"
+    assert opened == [(sentinel_hive, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")]
+    assert queried == ["ProcessorNameString"]
+
+    monkeypatch.setattr(fake_winreg, "QueryValueEx", lambda key, name: ("   ", 1))
+    assert windows.cpu_model() is None
+
+    def missing_key(hive, key_path):
+        raise FileNotFoundError("missing")
+
+    monkeypatch.setattr(fake_winreg, "OpenKey", missing_key)
+    with pytest.raises(FileNotFoundError):
+        windows.cpu_model()
+
+
+def test_linux_cpu_model_reads_model_name_from_proc_cpuinfo(tmp_path: Path, monkeypatch) -> None:
+    from whyslowpc.collector import linux
+
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(
+        "processor\t: 0\n"
+        "vendor_id\t: GenuineIntel\n"
+        "model\t\t: 140\n"
+        "model name\t: 11th Gen Intel(R)   Core(TM) i5-1135G7 @ 2.40GHz\n",
+        encoding="utf-8",
+    )
+    assert linux.cpu_model(cpuinfo) == "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz"
+
+    monkeypatch.setattr(linux, "_CPUINFO_PATH", cpuinfo)
+    assert linux.cpu_model() == "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz"
+
+    arm_cpuinfo = tmp_path / "arm_cpuinfo"
+    arm_cpuinfo.write_text("processor\t: 0\nBogoMIPS\t: 48.00\n", encoding="utf-8")
+    assert linux.cpu_model(arm_cpuinfo) is None
+
+    with pytest.raises(FileNotFoundError):
+        linux.cpu_model(tmp_path / "missing")
+
+
+def test_sampler_cpu_model_uses_platform_probe_and_degrades_to_processor(monkeypatch) -> None:
+    import whyslowpc.collector.sampler as module
+    from whyslowpc.collector import macos
+
+    monkeypatch.setattr(module.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(macos, "cpu_model", lambda: "Apple M1")
+    monkeypatch.setattr(
+        module.platform,
+        "processor",
+        lambda: (_ for _ in ()).throw(AssertionError("last-resort fallback must not run")),
+    )
+    sampler = Sampler()
+    snapshot = sampler.snapshot()
+    assert snapshot["cpu_model"] == "Apple M1"
+    assert not any(e["probe"] in {"cpu_model", "platform_cpu_model"} for e in snapshot["errors"])
+
+    def failing_probe():
+        raise OSError("sysctl unavailable")
+
+    monkeypatch.setattr(macos, "cpu_model", failing_probe)
+    monkeypatch.setattr(module.platform, "processor", lambda: "arm")
+    degraded = Sampler()
+    degraded_snapshot = degraded.snapshot()
+    assert degraded_snapshot["cpu_model"] == "arm"
+    assert any(
+        e["probe"] == "platform_cpu_model" and "OSError: sysctl unavailable" in e["reason"]
+        for e in degraded_snapshot["errors"]
+    )
+
+    monkeypatch.setattr(module.platform, "processor", lambda: "")
+    assert Sampler().snapshot()["cpu_model"] == "unknown"
+
+    monkeypatch.setattr(module.platform, "system", lambda: "FreeBSD")
+    monkeypatch.setattr(module.platform, "processor", lambda: "amd64")
+    assert Sampler().snapshot()["cpu_model"] == "amd64"
+
+
+def test_macos_real_cpu_model_replaces_platform_processor() -> None:
+    import platform
+
+    if platform.system() != "Darwin":
+        pytest.skip("macOS hardware probe")
+
+    from whyslowpc.collector import macos
+
+    model = macos.cpu_model()
+    assert isinstance(model, str) and model and model not in {"unknown", "arm", "i386"}
+    assert Sampler().snapshot()["cpu_model"] == model
