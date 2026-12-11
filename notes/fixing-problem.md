@@ -9,23 +9,58 @@ The team must not treat a cancelled macOS job as a pass, a missing metric as a h
 
 ## Current work map
 
-| Work item | Owner | Current status | Dependency / note |
-|---|---|---|---|
-| #36 — CI timeout, concurrency, macOS strategy | **Unassigned** | Highest priority | Must land before normal delivery can resume |
-| #35 — Textual dependency bound | Lead | Completed or in branch | Extend the same dependency policy to all direct dependencies |
-| #31 — privacy hotfix and frozen core contract | Lead | Open PR / awaiting macOS result | Merge only after one meaningful macOS result for its macOS collector change |
-| #24 — surface evaluation limits | codex2 | Completed branch, needs PR | Must land before #32; outputs `detected`, `not_detected`, `not_checked` |
-| #32 — payload v2 privacy contract | codex2 | Todo | Waits on #24; remove/replace raw PIDs and mount paths |
-| #33 — AI quota refund | Available worker | Todo | Small, isolated work; preserve pre-call reservation |
-| #34 — small defects, formatting, dependency bounds | Available worker | Todo | Can proceed after dependency policy is agreed |
-| #3 — SQLite retained history | codex1 or available worker | Todo | Pull forward after CI/specs are stable |
-| #4 — background watcher and alerts | Later | Todo | Depends on #3 history store |
-| #5 — resource-budget CI gate | Later | Todo | Regression protection; not an immediate performance repair |
-| #22 — native platform adapters | codex1 | Todo | Depends on shared contracts/capability work |
-| #25 — unreachable detection rules | codex2 | Todo | Depends on rules and platform adapters |
-| #26 — cross-platform tests and benchmarks | codex1 | In progress | Avoid overlapping its tests/workflows without coordination |
+Status verified against GitHub issue and pull request state on 2026-12-11.
+Where this table and GitHub disagree, GitHub is right and this table is
+stale: it is a snapshot, not a source of truth.
 
-## Phase 0 — Delivery freeze
+### Delivered
+
+| Work item | Delivered by | Note |
+|---|---|---|
+| #36 — CI timeout, concurrency, macOS strategy | **Closed** | macOS later split into its own advisory workflow, so a cancelled job no longer colours the required gate. |
+| #35 — Textual dependency bound | **Merged** | |
+| #31 — privacy hotfix and frozen core contract | **Merged** | |
+| #24 — surface evaluation limits | **Closed** | Shipped in PR #42; the issue stayed open after the merge and was closed on 2026-12-11 with per-criterion evidence. |
+| #32 — payload v2 privacy contract | **Closed** | |
+| #34 — small defects, formatting, dependency bounds | **Closed** | |
+| #3 — SQLite retained history | **Closed** | The store works. The dashboard does not yet read it: see #60. |
+| #26 — cross-platform tests and benchmarks | **Closed** | |
+
+### Open
+
+| Work item | Owner | Dependency / note |
+|---|---|---|
+| #4 — background watcher and alerts | Unassigned | Depends on #3, which is closed. This is now the gate for #53. |
+| #5 — resource-budget CI gate | Unassigned | Regression protection, not an immediate performance repair. |
+| #22 — native platform adapters | codex1 | |
+| #25 — unreachable detection rules | codex2 | |
+| #33 — AI quota refund | Unassigned | Small and isolated; preserve the pre-call reservation. |
+| #37 — processes tab sorting and detail panel | codex1 | Delivered by PR #54; issue not yet closed. |
+| #38 — ASK tab AskHandler seam | codex2 | |
+| #52 — legacy_snapshot fabricates 0.0 | codex2 | Fix in PR #59, under review. Not merged. |
+| #53 — alert email | codex1 | **Blocked on #4.** No alert delivery before the monitoring foundation exists. |
+| #60 — HISTORY tab renders the limits panel | codex1 | Regression from the five-tab refactor. |
+| #62 — AI cache fingerprint ignores rule coverage | Unassigned | Found while verifying #24. |
+
+Nothing above is marked as progressed beyond what GitHub shows. An issue
+with a merged pull request but no closure is recorded as open, because that
+is what it is.
+
+### Where planning attention goes now
+
+Phases 0 to 6 are delivered. They are kept below as the record of how the
+pipeline was repaired, not as live work.
+
+**Active planning starts at Phase 7.** Phase 8 (#4) is the larger of the two
+and now gates #53, so it is the sequencing decision worth making next.
+
+Three defects found after those phases closed are not described by any of
+them, and should be read as current work rather than as phase content: #52,
+#60 and #62. Each is the same shape as the problems Phase 6 set out to
+remove, which is the useful thing to notice about them: output that outruns
+the evidence behind it.
+
+## Phase 0 — Delivery freeze  *(delivered)*
 
 ### Why
 
@@ -45,7 +80,7 @@ The team must not treat a cancelled macOS job as a pass, a missing metric as a h
 
 ---
 
-## Phase 1 — Unblock macOS CI: #36
+## Phase 1 — Unblock macOS CI: #36  *(delivered)*
 
 ### Owner
 
@@ -93,7 +128,7 @@ For changes to `collector/macos.py`, macOS data directories, `LaunchAgents`, pla
 
 ---
 
-## Phase 2 — Pin dependencies and stabilize environments
+## Phase 2 — Pin dependencies and stabilize environments  *(delivered)*
 
 ### Owner
 
@@ -122,7 +157,7 @@ Bare dependencies allow local development and CI to resolve different package ve
 
 ---
 
-## Phase 3 — Commit shared specifications and repair agent integration
+## Phase 3 — Commit shared specifications and repair agent integration  *(delivered)*
 
 ### Owner
 
@@ -155,7 +190,7 @@ herdr integration install codex
 
 ---
 
-## Phase 4 — Recover and review finished work
+## Phase 4 — Recover and review finished work  *(delivered)*
 
 ### Owner
 
@@ -193,7 +228,7 @@ Do not implement overlapping redaction logic independently in the collector, rep
 
 ---
 
-## Phase 5 — Give diagnostics retained history: #3
+## Phase 5 — Give diagnostics retained history: #3  *(delivered)*
 
 ### Owner
 
@@ -230,7 +265,7 @@ History changes the product from a current-resource viewer into a time-based dia
 
 ---
 
-## Phase 6 — Make output truthful everywhere: #24 and #32
+## Phase 6 — Make output truthful everywhere: #24 and #32  *(delivered)*
 
 ### Owner
 
@@ -263,7 +298,7 @@ After #24 establishes the new public outcome shape:
 
 ---
 
-## Phase 7 — Redesign scan behavior
+## Phase 7 — Redesign scan behavior  *(active)*
 
 ### Owner
 
@@ -288,7 +323,7 @@ whyslowpc scan --duration 120
 
 ---
 
-## Phase 8 — Continuous monitoring and alerts: #4
+## Phase 8 — Continuous monitoring and alerts: #4  *(active)*
 
 ### Owner
 
@@ -311,7 +346,7 @@ Assign only after #3 history is merged and stable.
 
 ---
 
-## Phase 9 — Protect the measured resource budget: #5
+## Phase 9 — Protect the measured resource budget: #5  *(active)*
 
 ### Owner
 
