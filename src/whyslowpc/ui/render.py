@@ -251,7 +251,7 @@ def insights(view: HealthView) -> RenderableType:
     for finding in view.detected:
         step += 1
         fix = getattr(finding, "suggested_fix", None) or getattr(finding, "evidence", "")
-        table.add_row(f"{step:02d}", rich_text(str(fix), PLAIN))
+        table.add_row(f"{step:02d}", rich_sentence(fix, PLAIN))
     for rule, reason in view.not_checked[:3]:
         step += 1
         table.add_row(

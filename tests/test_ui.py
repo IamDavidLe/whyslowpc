@@ -159,6 +159,25 @@ def test_diagnostic_detail_keeps_a_long_reason_and_label_without_ellipsis() -> N
         assert "Required measurement po…" not in text
 
 
+def test_insights_keeps_a_long_fix_sentence_at_wide_and_narrow_widths() -> None:
+    from dataclasses import replace
+
+    from whyslowpc.core import Finding
+
+    fix = "Close some browser tabs or restart the browser."
+    view = replace(
+        build_view({"samples": [{"cpu_pct": 1.0, "ram_pct": 1.0}], "errors": []}),
+        detected=(Finding("memory pressure", "warning", "the evidence", fix),),
+    )
+    for width in (100, 40):
+        console = build_console(force_terminal=False, width=width)
+        with console.capture() as captured:
+            console.print(render.insights(view))
+        text = captured.get()
+        assert fix in " ".join(text.split())
+        assert "Close some browser tabs…" not in text
+
+
 def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:
     snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}],
                 "errors": [{"probe": "cpu", "reason": "boom"}]}
