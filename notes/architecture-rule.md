@@ -318,6 +318,29 @@ The practical test: if a requirement exists only in a chat message or a
 timeline entry, it is not yet a requirement. Put it in the relevant `notes/`
 file first.
 
+### Commit messages carry the change, and nothing else
+
+Commit messages and pull request descriptions contain no AI attribution, no
+generated-by trailer, no co-author trailer naming a model or a tool, no
+marketing text and no tool signature. A concise human-readable title and a
+body about the change: that is the whole message.
+
+This is not a style preference. The repository is the maintainer's
+contribution history, and a tool that signs its own name into that history is
+recording something about itself rather than about the change. The commit
+author field already says who authored the work.
+
+The body should still carry the reasoning. Dropping the trailer is not licence
+to write `fix stuff`: the detail about *why* a change is correct is the part
+worth keeping, and the part a reviewer cannot reconstruct from the diff.
+
+**Old trailers stay.** Commits already on `main` are not to be rewritten, and
+shared history is never force-pushed to strip them. Several merged commits
+carry a trailer from before this rule, and they keep it; rewriting them would
+break every existing clone and every reference to a commit by hash, to tidy
+something nobody reads. Removing them is possible only with the owner's
+explicit approval, asked for and given for that purpose.
+
 ## 15. Engineering Principles
 
 Prefer correctness over complexity.
