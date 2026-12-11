@@ -1,0 +1,65 @@
+# macOS coverage, advisory and deliberately separate from the merge gate.
+#
+# Why its own file rather than a job in tests.yml: a cancelled job colours the
+# workflow it belongs to. macOS runners here are available but heavily
+# contended -- jobs have sat in the queue for 15 to 73 minutes and then been
+# cancelled without ever being assigned a runner. While this lived alongside
+# the gated platforms, that cancellation made the whole tests workflow, and
+# main's badge, read red on a change that was correct on Ubuntu and Windows.
+#
+# Advisory means the result does not block a merge. It does not mean the
+# result is hidden or ignored. Nothing here is continue-on-error, so a real
+# macOS failure shows red on its own terms, in a workflow whose name says what
+# it covers. The reviewer rule in tests.yml still applies: collector or
+# platform changes need a COMPLETED macOS job before merge, not a queued or
+# cancelled one.
+name: macos-advisory
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly full matrix. Scheduled runs only ever fire on the default
+    # branch, which is what keeps complete macOS coverage on main while pull
+    # requests pay for a single job.
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+# Same reasoning as the gate's: cancel a pull request's superseded runs so
+# stale jobs stop competing for scarce macOS runners with the ones anyone is
+# waiting on. Pushes to main and nightly runs are never cancelled, so the
+# record on main stays complete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # One Python version on a pull request, the full matrix on main and nightly.
+  #
+  # A platform problem does not usually depend on the Python version, so one
+  # job is the platform signal and four queued jobs per pull request bought
+  # nothing while making the contention worse. The other three versions are
+  # covered on main and nightly.
+  #
+  # timeout-minutes is honest about what it can do: it bounds a job that has
+  # STARTED, since the clock begins when a runner is assigned. It cannot
+  # shorten a queue wait. The queue relief comes from four jobs becoming one
+  # and from the cancellation above.
+  #
+  # Standard runners only. Larger runners would spend money to paper over a
+  # queue problem that costs nothing to wait out, on coverage that is
+  # deliberately not blocking.
+  macos:
+    name: macos (${{ matrix.python-version }})
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checks
+        with:
+          python-version: ${{ matrix.python-version }}

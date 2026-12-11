@@ -5,9 +5,10 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Nightly full matrix. Scheduled runs only ever fire on the default
-    # branch, which is what keeps complete macOS coverage on main while pull
-    # requests get a single macOS job.
+    # Nightly. The Python matrix already runs in full on every pull request,
+    # so this is not about coverage: it catches drift that arrives without a
+    # commit, such as a new psutil release changing a field this collector
+    # reads. macOS has its own advisory workflow.
     - cron: '17 5 * * *'
   workflow_dispatch:
 
@@ -38,46 +39,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-  # Advisory on a pull request, full matrix on main and nightly.
+  # One check to gate a merge on. It depends only on the test matrix above.
   #
-  # macOS runners here are available but heavily contended: jobs have sat in
-  # the queue for anywhere from 15 to 73 minutes and then been cancelled
-  # without ever being assigned a runner. Four queued jobs per pull request
-  # made that worse and bought nothing, since a platform problem does not
-  # usually depend on the Python version. One job is the platform signal; the
-  # other three versions are covered on main and nightly.
+  # macOS now lives in macos-advisory.yml, a separate workflow, because a
+  # cancelled job colours the workflow it belongs to. While macOS sat in this
+  # file, a macOS job that never got a runner and timed out made the whole
+  # tests workflow -- and main's badge -- read red on a change that was fine
+  # on both gated platforms. Moving it out means an unavailable runner is
+  # absent coverage in its own workflow instead of a false failure in this one.
   #
-  # timeout-minutes is honest about what it can do: it bounds a job that has
-  # STARTED. It does not shorten a queue wait, because the clock starts when a
-  # runner is assigned. The queue relief comes from four jobs becoming one and
-  # from the concurrency cancellation above.
-  macos:
-    name: macos (${{ matrix.python-version }})
-    runs-on: macos-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/checks
-        with:
-          python-version: ${{ matrix.python-version }}
-
-  # One check to gate a merge on, so macOS can stay visible without being part
-  # of the gate. Deliberately does NOT depend on the macos job.
-  #
-  # It is not marked continue-on-error anywhere: a macOS job that genuinely
-  # fails must still show red. The point is that an unavailable runner reads
-  # as absent coverage rather than as a broken change -- not that macOS
-  # results stop mattering.
+  # Nothing is marked continue-on-error. A macOS job that genuinely fails
+  # still shows red, in its own workflow, where it can be read on its own
+  # terms.
   #
   # RULE FOR REVIEWERS: this gate does not cover macOS. A change to collector
   # code, platform adapters or the platform data folder must not be merged
   # until at least one real macOS job has COMPLETED -- not queued, not
-  # cancelled. Re-run the workflow, or run the full matrix with
-  # workflow_dispatch, until one does.
+  # cancelled. Check the macos-advisory workflow, re-run it, or run the full
+  # matrix with workflow_dispatch, until one does.
   required:
     name: required
     needs: test
