@@ -114,7 +114,7 @@ def test_dashboard_history_tab_never_receives_limits_panel() -> None:
     asyncio.run(drive())
 
 
-def test_narrow_stacked_diagnostics_keeps_a_docked_shortcut_footer() -> None:
+def test_diagnostics_keeps_a_docked_shortcut_footer_at_normal_and_narrow_widths() -> None:
     import asyncio
 
     from textual.widgets import Static
@@ -123,17 +123,18 @@ def test_narrow_stacked_diagnostics_keeps_a_docked_shortcut_footer() -> None:
 
     app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", history_store=_HistoryStore())
 
-    async def drive() -> None:
-        async with app.run_test(size=(70, 35)) as pilot:
+    async def drive(width: int) -> None:
+        async with app.run_test(size=(width, 35)) as pilot:
             app.action_show("diagnostics")
             await pilot.pause()
             footer = app.query_one("#compact_footer", Static)
-            assert footer.display, "the narrow footer must remain docked and visible"
+            assert footer.display, "the footer must remain docked and visible"
             text = str(footer.render())
             assert "1–5 tabs" in text and "r refresh" in text and "q quit" in text
             assert "…" not in text
 
-    asyncio.run(drive())
+    asyncio.run(drive(100))
+    asyncio.run(drive(70))
 
 
 def test_diagnostic_detail_keeps_a_long_reason_and_label_without_ellipsis() -> None:
@@ -146,14 +147,16 @@ def test_diagnostic_detail_keeps_a_long_reason_and_label_without_ellipsis() -> N
         build_view({"samples": [{"cpu_pct": 1.0, "ram_pct": 1.0}], "errors": []}),
         detected=(Finding("memory pressure", "warning", reason, "close things"),),
     )
-    console = build_console(force_terminal=False, width=100)
-    with console.capture() as captured:
-        console.print(render.finding_detail(view))
-    text = captured.get()
-    assert "Recommendation" in text
-    assert reason in text
-    assert "Recommendat…" not in text
-    assert "Required measurement po…" not in text
+    for width in (100, 40):
+        console = build_console(force_terminal=False, width=width)
+        with console.capture() as captured:
+            console.print(render.finding_detail(view))
+        text = captured.get()
+        # Narrow layout may wrap a sentence, but it must preserve every word.
+        assert reason in " ".join(text.split())
+        assert "Recommendation" in text
+        assert "Recommendat…" not in text
+        assert "Required measurement po…" not in text
 
 
 def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:

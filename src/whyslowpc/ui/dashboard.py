@@ -85,12 +85,12 @@ class Dashboard(App[None]):
     Screen.narrow #diag_left {{ width: 100%; height: auto; }}
     Screen.narrow #diag_right {{ width: 100%; height: auto; }}
     Screen.narrow #diagnostics_split {{ layout: vertical; }}
-    /* Textual's compact Footer only reduces margins; it still renders every
-       long binding label and clips them at narrow widths. The compact footer
-       below is a deliberately short, context-aware inventory of real keys. */
-    #compact_footer {{ display: none; background: {BACKGROUND}; color: {PRIMARY}; dock: bottom; height: 1; }}
-    Screen.narrow Footer {{ display: none; }}
-    Screen.narrow #compact_footer {{ display: block; }}
+    /* Textual's Footer only reduces margins in compact mode; it still renders
+       every long binding label and clips navigation at both normal and narrow
+       widths. This concise, context-aware footer is the single docked
+       inventory of real keys instead. */
+    #compact_footer {{ background: {BACKGROUND}; color: {PRIMARY}; dock: bottom; height: 1; }}
+    Footer {{ display: none; }}
     #proc_left {{ width: 55%; height: 1fr; }}
     #proc_right {{ width: 1fr; height: 1fr; }}
     #diag_left {{ width: 38%; height: 1fr; }}
@@ -221,7 +221,7 @@ class Dashboard(App[None]):
     def _apply_width(self) -> None:
         narrow = self.size.width < self.NARROW_COLUMNS
         self.screen.set_class(narrow, "narrow")
-        # The narrow footer has its own concise, context-aware labels. Textual
+        # The dashboard uses its own concise, context-aware footer. Textual
         # compact mode only squeezes its full labels together, which clips
         # words and falsely advertises incomplete shortcuts.
         self.query_one("#footer", Footer).compact = False

@@ -293,8 +293,11 @@ def finding_detail(view: HealthView, selected: int = 0) -> RenderableType:
         return Text("Nothing selected.", style=STYLE["muted"])
     selected = max(0, min(selected, len(rows) - 1))
     title, status, detail = rows[selected]
-    out = Table.grid(padding=(0, 1))
-    out.add_column(style=STYLE["muted"], overflow="fold")
+    # ``expand`` gives the ratio column a real width to divide. Without it,
+    # Rich lets the label claim only its intrinsic minimum and wraps
+    # "Recommendation" mid-word on a narrow Diagnostics pane.
+    out = Table.grid(padding=(0, 1), expand=True)
+    out.add_column(width=14, style=STYLE["muted"], overflow="fold")
     out.add_column(ratio=1, overflow="fold")
     out.add_row("", Text(title.upper(), style=style_for(status)))
     for field, value in detail:
