@@ -267,6 +267,84 @@ def test_process_table_has_no_pid_column_and_lists_every_kept_process() -> None:
     asyncio.run(drive())
 
 
+def test_selected_process_exit_clears_detail_instead_of_retargeting() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    snapshot = _busy_snapshot()
+    app = Dashboard(_StubSampler(snapshot), version="9.9.9")
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            key = app._view.all_processes[0]["key"]
+            app.select_key(key)
+            snapshot["samples"][0]["procs"] = snapshot["samples"][0]["procs"][1:]
+            app.refresh_view()
+            assert app._selection is None
+            assert app._selection_exited
+            assert "exited or is no longer uniquely identifiable" in _plain(
+                render.process_detail(None, exited=True)
+            )
+    asyncio.run(drive())
+
+
+def test_process_row_tokens_survive_reorder_and_distinguish_duplicate_names() -> None:
+    first = build_view(_busy_snapshot()).all_processes
+    duplicate = _busy_snapshot()
+    duplicate["samples"][0]["procs"] = [
+        {"pid": 10, "name": "Chrome Helper", "cpu_pct": 1.0, "ram_gb": 9.0},
+        {"pid": 11, "name": "Chrome Helper", "cpu_pct": 9.0, "ram_gb": 1.0},
+    ]
+    rows = build_view(duplicate).all_processes
+    assert rows[0]["name"] == rows[1]["name"]
+    assert rows[0]["key"] != rows[1]["key"]
+    reordered = list(reversed(first))
+    selected = first[0]["key"]
+    assert next(row for row in reordered if row["key"] == selected)["name"] == first[0]["name"]
+
+
+def test_dashboard_refresh_keeps_cursor_on_selected_process_after_reorder() -> None:
+    import asyncio
+
+    from textual.widgets import DataTable
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    snapshot = _busy_snapshot()
+    app = Dashboard(_StubSampler(snapshot), version="9.9.9")
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            original = app._view.all_processes[0]
+            original_raw = snapshot["samples"][0]["procs"][0]["name"]
+            app.select_key(original["key"])
+            table = app.query_one("#proc_table", DataTable)
+            assert table.get_row_at(0)[1] == original["name"], "selected row starts at the top"
+            for proc in snapshot["samples"][0]["procs"]:
+                proc["cpu_pct"] = 1.0 if proc["name"] == original_raw else 99.0
+            app.refresh_view()
+            assert table.get_row_at(0)[1] != original["name"], "another process must now be on top"
+            row = table.get_row_at(table.cursor_row)
+            assert row[1] == original["name"], (
+                "the cursor must follow the selected process, not stay on row 0"
+            )
+            assert app._selection is not None and app._selection.name == original["name"]
+
+    asyncio.run(drive())
+
+
+def test_process_row_token_never_reaches_ai_or_rendered_exports() -> None:
+    from whyslowpc.ui.tabs import AskRequest, Selection
+
+    row = build_view(_busy_snapshot()).all_processes[0]
+    token = row["key"]
+    request = AskRequest("why", Selection(rank=row["rank"], name=row["name"]))
+    assert token not in repr(request)
+    assert token not in _plain(render.processes(build_view(_busy_snapshot())))
+
+
 def test_asking_without_opt_in_sends_nothing_and_invents_nothing() -> None:
     import asyncio
 
@@ -450,6 +528,20 @@ def test_focus_decides_whether_a_key_types_or_acts() -> None:
             assert acting.query_one("#tabs", TabbedContent).active == "ask", (
                 "with the table focused the number keys must still switch tabs"
             )
+            search = acting.query_one("#process_search", Input)
+            assert acting.focused is not search
+            assert search.value == ""
+            acting.action_show("processes")
+            await pilot.press("/")
+            await pilot.pause()
+            assert acting.focused is search
+            await pilot.press("5")
+            await pilot.pause()
+            assert search.value == "5"
+            assert acting.query_one("#tabs", TabbedContent).active == "processes"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert acting.focused is acting.query_one("#proc_table", DataTable)
             await pilot.press("q")
             await pilot.pause()
             assert not acting.is_running, "'q' must quit when no text box has focus"

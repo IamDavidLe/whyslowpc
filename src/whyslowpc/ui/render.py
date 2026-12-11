@@ -263,7 +263,7 @@ def finding_detail(view: HealthView, selected: int = 0) -> RenderableType:
     selected = max(0, min(selected, len(rows) - 1))
     title, status, detail = rows[selected]
     out = Table.grid(padding=(0, 1))
-    out.add_column(width=16, style=STYLE["muted"])
+    out.add_column(width=12, style=STYLE["muted"])
     out.add_column(ratio=1, overflow="fold")
     out.add_row("", Text(title.upper(), style=style_for(status)))
     for field, value in detail:
@@ -308,7 +308,7 @@ def finding_count(view: HealthView) -> int:
     return len(_finding_rows(view))
 
 
-def process_detail(choice: Selection | None) -> RenderableType:
+def process_detail(choice: Selection | None, *, exited: bool = False) -> RenderableType:
     """The right-hand pane of the Processes tab.
 
     Deliberately states no purpose for the process. Section 4.2 forbids
@@ -317,6 +317,8 @@ def process_detail(choice: Selection | None) -> RenderableType:
     caveat and stops there.
     """
     if choice is None:
+        if exited:
+            return Text("Selected process exited or is no longer uniquely identifiable.", style=STYLE["muted"])
         return Text("Select a process to see its measurements.", style=STYLE["muted"])
     out = Table.grid(padding=(0, 1))
     out.add_column(width=14, style=STYLE["muted"])
