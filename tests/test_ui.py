@@ -81,6 +81,22 @@ def test_history_renderer_distinguishes_empty_populated_and_unavailable_store() 
     assert "History is unavailable: database is corrupt" in unavailable
 
 
+def test_populated_history_renders_metric_series_not_just_a_record_count() -> None:
+    """A populated History tab must show retained readings, not merely proof
+    that the database has rows."""
+    from whyslowpc.store import MinuteRecord
+
+    text = _plain(render.history(_HistoryStore([
+        MinuteRecord(0, 1, cpu_pct=12.0, ram_pct=45.0, swap_used_gb=None),
+        MinuteRecord(60, 1, cpu_pct=78.0, ram_pct=None, swap_used_gb=3.5),
+    ])))
+    assert "2 minute records available" in text
+    assert "CPU" in text and "12.0%–78.0%" in text
+    assert "RAM" in text and "45.0%–45.0%" in text
+    assert "SWAP" in text and "3.5G–3.5G" in text
+    assert "·" in text, "unmeasured minutes stay visible as gaps"
+
+
 def test_dashboard_history_tab_never_receives_limits_panel() -> None:
     import asyncio
 
@@ -96,6 +112,45 @@ def test_dashboard_history_tab_never_receives_limits_panel() -> None:
             assert "No stored history yet" in _plain(render.history(app._history_store))
 
     asyncio.run(drive())
+
+
+def test_narrow_stacked_diagnostics_keeps_a_docked_shortcut_footer() -> None:
+    import asyncio
+
+    from textual.widgets import Static
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", history_store=_HistoryStore())
+
+    async def drive() -> None:
+        async with app.run_test(size=(70, 35)) as pilot:
+            app.action_show("diagnostics")
+            await pilot.pause()
+            footer = app.query_one("#compact_footer", Static)
+            assert footer.display, "the narrow footer must remain docked and visible"
+            text = str(footer.render())
+            assert "1–5 tabs" in text and "r refresh" in text and "q quit" in text
+            assert "…" not in text
+
+    asyncio.run(drive())
+
+
+def test_long_diagnostics_label_wraps_instead_of_ending_in_an_ellipsis() -> None:
+    from dataclasses import replace
+
+    from whyslowpc.core import Finding
+
+    view = replace(
+        build_view({"samples": [{"cpu_pct": 1.0, "ram_pct": 1.0}], "errors": []}),
+        detected=(Finding("memory pressure", "warning", "the evidence", "close things"),),
+    )
+    console = build_console(force_terminal=False, width=40)
+    with console.capture() as captured:
+        console.print(render.finding_detail(view))
+    text = captured.get()
+    assert "Recommendation" in text
+    assert "Recommendat…" not in text
 
 
 def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:

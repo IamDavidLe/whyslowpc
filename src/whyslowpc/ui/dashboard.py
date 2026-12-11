@@ -85,9 +85,12 @@ class Dashboard(App[None]):
     Screen.narrow #diag_left {{ width: 100%; height: auto; }}
     Screen.narrow #diag_right {{ width: 100%; height: auto; }}
     Screen.narrow #diagnostics_split {{ layout: vertical; }}
-    /* Textual's compact footer still overflows once Diagnostics adds arrow
-       bindings; omit the optional hint bar rather than render corrupt keys. */
+    /* Textual's compact Footer only reduces margins; it still renders every
+       long binding label and clips them at narrow widths. The compact footer
+       below is a deliberately short, context-aware inventory of real keys. */
+    #compact_footer {{ display: none; background: {BACKGROUND}; color: {PRIMARY}; dock: bottom; height: 1; }}
     Screen.narrow Footer {{ display: none; }}
+    Screen.narrow #compact_footer {{ display: block; }}
     #proc_left {{ width: 55%; height: 1fr; }}
     #proc_right {{ width: 1fr; height: 1fr; }}
     #diag_left {{ width: 38%; height: 1fr; }}
@@ -101,7 +104,7 @@ class Dashboard(App[None]):
        onto the footer. It is the last child of a Vertical instead, with the
        log taking the remaining space. */
     #question {{ border: round {AI}; background: {BACKGROUND}; height: 3; }}
-    Footer {{ background: {BACKGROUND}; color: {PRIMARY}; }}
+    Footer {{ background: {BACKGROUND}; color: {PRIMARY}; dock: bottom; }}
     """
 
     # Only keys that are actually implemented appear here; notes/ui.md requires
@@ -184,6 +187,7 @@ class Dashboard(App[None]):
                 with VerticalScroll(id="ask_scroll"):
                     yield Static(id="ask_log")
                 yield Input(placeholder="Ask about this process…", id="question")
+        yield Static(id="compact_footer")
         yield Footer(id="footer")
 
     def on_mount(self) -> None:
@@ -217,10 +221,11 @@ class Dashboard(App[None]):
     def _apply_width(self) -> None:
         narrow = self.size.width < self.NARROW_COLUMNS
         self.screen.set_class(narrow, "narrow")
-        # Compact mode preserves every key while dropping verbose labels; that
-        # is preferable to clipping a label and falsely implying a shortcut
-        # disappeared at narrow widths.
-        self.query_one("#footer", Footer).compact = narrow
+        # The narrow footer has its own concise, context-aware labels. Textual
+        # compact mode only squeezes its full labels together, which clips
+        # words and falsely advertises incomplete shortcuts.
+        self.query_one("#footer", Footer).compact = False
+        self._paint_compact_footer()
 
     def refresh_view(self) -> None:
         """Redraw from the sampler's existing buffer. Never probes."""
@@ -249,6 +254,18 @@ class Dashboard(App[None]):
         self._paint_table(view)
         self.query_one("#ask_selection", Static).update(render.selection(self._selection))
         self.query_one("#ask_log", Static).update(render.conversation(self._turns))
+        self._paint_compact_footer()
+
+    def _paint_compact_footer(self) -> None:
+        """Show every relevant narrow-screen shortcut without clipping words."""
+        active = self.query_one("#tabs", TabbedContent).active
+        hints = ["1–5 tabs"]
+        if active == "diagnostics":
+            hints.append("↑↓ findings")
+        elif active == "processes":
+            hints.extend(("c/m sort", "/ search"))
+        hints.extend(("r refresh", "q quit", "^p palette"))
+        self.query_one("#compact_footer", Static).update(" · ".join(hints))
 
     def _paint_table(self, view: HealthView) -> None:
         """Rebuild the process table without retargeting a selected process.
@@ -306,6 +323,7 @@ class Dashboard(App[None]):
 
     def action_show(self, tab_id: str) -> None:
         self.query_one("#tabs", TabbedContent).active = tab_id
+        self._paint_compact_footer()
 
     def action_sort_cpu(self) -> None:
         self._process_sort = "cpu_pct"
