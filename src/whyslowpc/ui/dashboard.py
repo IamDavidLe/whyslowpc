@@ -84,6 +84,10 @@ class Dashboard(App[None]):
     Screen.narrow #proc_right {{ width: 100%; height: auto; }}
     Screen.narrow #diag_left {{ width: 100%; height: auto; }}
     Screen.narrow #diag_right {{ width: 100%; height: auto; }}
+    Screen.narrow #diagnostics_split {{ layout: vertical; }}
+    /* Textual's compact footer still overflows once Diagnostics adds arrow
+       bindings; omit the optional hint bar rather than render corrupt keys. */
+    Screen.narrow Footer {{ display: none; }}
     #proc_left {{ width: 55%; height: 1fr; }}
     #proc_right {{ width: 1fr; height: 1fr; }}
     #diag_left {{ width: 38%; height: 1fr; }}
@@ -164,7 +168,7 @@ class Dashboard(App[None]):
                     yield DataTable(id="proc_table", cursor_type="row", zebra_stripes=False)
                 with VerticalScroll(id="proc_right"):
                     yield Static(id="proc_detail", classes="panel")
-            with TabPane(TABS[2].label, id="diagnostics"), Horizontal():
+            with TabPane(TABS[2].label, id="diagnostics"), Horizontal(id="diagnostics_split"):
                 with VerticalScroll(id="diag_left"):
                     yield Static(id="diag_list", classes="panel")
                 with VerticalScroll(id="diag_right"):
