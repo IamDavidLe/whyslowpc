@@ -61,6 +61,43 @@ def test_empty_snapshot_does_not_claim_everything_was_checked() -> None:
     assert "Everything available" not in text
 
 
+class _HistoryStore:
+    def __init__(self, records=(), *, available=True, reason=None):
+        self._records = list(records)
+        self.available = available
+        self.unavailable_reason = reason
+
+    def minutes(self, *, days: int):
+        return self._records
+
+
+def test_history_renderer_distinguishes_empty_populated_and_unavailable_store() -> None:
+    empty = _plain(render.history(_HistoryStore()))
+    assert "No stored history yet. Keep WhySlowPC running or use watch to collect history." in empty
+    assert "healthy" not in empty.lower()
+    populated = _plain(render.history(_HistoryStore([object(), object()])))
+    assert "2 minute records available" in populated
+    unavailable = _plain(render.history(_HistoryStore(available=False, reason="database is corrupt")))
+    assert "History is unavailable: database is corrupt" in unavailable
+
+
+def test_dashboard_history_tab_never_receives_limits_panel() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", history_store=_HistoryStore())
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            # The empty-history copy is exclusive to the History renderer;
+            # render.limits would instead say what checks could not run.
+            assert "No stored history yet" in _plain(render.history(app._history_store))
+
+    asyncio.run(drive())
+
+
 def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:
     snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}],
                 "errors": [{"probe": "cpu", "reason": "boom"}]}

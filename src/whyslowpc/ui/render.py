@@ -142,9 +142,10 @@ def history(store: Any, days: int = 7) -> RenderableType:
                      Text("Live checks still work.", style=STYLE["muted"]))
     records = store.minutes(days=days)
     if not records:
-        return Group(title, Text("Nothing has been recorded yet; run a scan to build history.",
-                                 style=STYLE["muted"]),
-                     Text("This is not a clean bill of health.", style=STYLE["warning"]))
+        return Group(title, Text(
+            "No stored history yet. Keep WhySlowPC running or use watch to collect history.",
+            style=STYLE["muted"],
+        ))
     return Group(title, Text(f"{len(records)} minute records available.", style=STYLE["muted"]))
 
 
