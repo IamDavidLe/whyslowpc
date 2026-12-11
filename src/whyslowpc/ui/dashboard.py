@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, ClassVar
 
+from rich.console import Group
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Input, Static, TabbedContent, TabPane
@@ -121,12 +122,17 @@ class Dashboard(App[None]):
         version: str = "0.1.0",
         analyze: Any = None,
         ask: AskHandler | None = None,
+        history_store: Any = None,
     ) -> None:
         super().__init__()
         self._sampler = sampler
         self._version = version
         self._analyze = analyze
         self._ask = ask
+        if history_store is None:
+            from whyslowpc.store import HistoryStore
+            history_store = HistoryStore()
+        self._history_store = history_store
         self._view: HealthView | None = None
         self._selection: Selection | None = None
         self._selected_key: str | None = None
@@ -232,8 +238,8 @@ class Dashboard(App[None]):
         self.query_one("#diag_list", Static).update(
             render.findings_list(view, self._finding))
         self.query_one("#diag_detail", Static).update(
-            render.finding_detail(view, self._finding))
-        self.query_one("#history_body", Static).update(render.limits(view))
+            Group(render.finding_detail(view, self._finding), render.limits(view)))
+        self.query_one("#history_body", Static).update(render.history(self._history_store))
         self.query_one("#proc_detail", Static).update(render.process_detail(
             self._selection, exited=self._selection_exited))
         self._paint_table(view)

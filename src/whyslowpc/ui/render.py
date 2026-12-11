@@ -8,6 +8,8 @@ commands never demand a full-screen terminal.
 
 from __future__ import annotations
 
+from typing import Any
+
 from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
@@ -129,6 +131,21 @@ def limits(view: HealthView) -> RenderableType:
     for failure in view.failures:
         body.append(Text(f"  probe failed — {failure}", style=STYLE["warning"]))
     return Group(title, *body)
+
+
+def history(store: Any, days: int = 7) -> RenderableType:
+    """Render persisted history without mistaking an empty store for health."""
+    title = Text(f"SLOWDOWN HISTORY — LAST {days} DAYS", style=STYLE["heading"])
+    if not getattr(store, "available", False):
+        reason = getattr(store, "unavailable_reason", None) or "unknown reason"
+        return Group(title, Text(f"History is unavailable: {reason}", style=STYLE["warning"]),
+                     Text("Live checks still work.", style=STYLE["muted"]))
+    records = store.minutes(days=days)
+    if not records:
+        return Group(title, Text("Nothing has been recorded yet; run a scan to build history.",
+                                 style=STYLE["muted"]),
+                     Text("This is not a clean bill of health.", style=STYLE["warning"]))
+    return Group(title, Text(f"{len(records)} minute records available.", style=STYLE["muted"]))
 
 
 def selection(choice: Selection | None) -> RenderableType:
