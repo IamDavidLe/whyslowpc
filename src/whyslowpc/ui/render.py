@@ -146,7 +146,20 @@ def history(store: Any, days: int = 7) -> RenderableType:
             "No stored history yet. Keep WhySlowPC running or use watch to collect history.",
             style=STYLE["muted"],
         ))
-    return Group(title, Text(f"{len(records)} minute records available.", style=STYLE["muted"]))
+    rows: list[RenderableType] = [title, Text(f"{len(records)} minute records available.", style=STYLE["muted"])]
+    for label, field, unit in (("CPU", "cpu_pct", "%"), ("RAM", "ram_pct", "%"),
+                               ("SWAP", "swap_used_gb", "G")):
+        values = [getattr(record, field, None) for record in records]
+        points = [value for value in values if isinstance(value, (int, float))]
+        if not points:
+            rows.append(Text(f"{label}: not measured", style=STYLE["muted"]))
+            continue
+        low, high = min(points), max(points)
+        span = high - low
+        spark = "".join("·" if value is None else _SPARK[0 if span < 1 else min(7, int((value - low) / span * 7))]
+                        for value in values)
+        rows.append(Text(f"{label:<5} {spark}  {low:.1f}{unit}–{high:.1f}{unit}", style=STYLE["primary"]))
+    return Group(*rows)
 
 
 def selection(choice: Selection | None) -> RenderableType:

@@ -22,7 +22,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from rich.console import Group
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, Footer, Input, Static, TabbedContent, TabPane
@@ -170,6 +169,7 @@ class Dashboard(App[None]):
                     yield Static(id="diag_list", classes="panel")
                 with VerticalScroll(id="diag_right"):
                     yield Static(id="diag_detail", classes="panel")
+                    yield Static(id="diag_limits", classes="panel")
             with TabPane(TABS[3].label, id="history"), VerticalScroll():
                 yield Static(id="history_body", classes="panel")
             with TabPane(TABS[4].label, id="ask"), Vertical():
@@ -237,8 +237,8 @@ class Dashboard(App[None]):
         self.query_one("#insights", Static).update(render.insights(view))
         self.query_one("#diag_list", Static).update(
             render.findings_list(view, self._finding))
-        self.query_one("#diag_detail", Static).update(
-            Group(render.finding_detail(view, self._finding), render.limits(view)))
+        self.query_one("#diag_detail", Static).update(render.finding_detail(view, self._finding))
+        self.query_one("#diag_limits", Static).update(render.limits(view))
         self.query_one("#history_body", Static).update(render.history(self._history_store))
         self.query_one("#proc_detail", Static).update(render.process_detail(
             self._selection, exited=self._selection_exited))
