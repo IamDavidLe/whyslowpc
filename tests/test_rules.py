@@ -169,6 +169,35 @@ def test_short_runaway_scan_reports_only_its_short_observation_window() -> None:
     assert result.missing_metrics == ("observation_duration_s",)
 
 
+def test_missing_swap_measurement_is_not_checked_not_healthy() -> None:
+    """Losing one required metric makes memory_pressure not_checked.
+
+    Written by codex2 on its own branch for #52 and folded in here. It is
+    complementary to the collector-level test rather than a substitute, and
+    the distinction is worth stating precisely because it is easy to overclaim:
+
+    This sets swap_used_gb to None on the snapshot directly, so it never goes
+    through legacy_snapshot. It therefore does NOT guard the projection fix --
+    it passes with the fabricated 0.0 restored. What it does guard is the
+    rules-layer contract, which the projection fix depends on: that ONE
+    missing required metric is enough for not_checked even when the rest of
+    the evidence is intact, and that the result names which metric went
+    missing and gives a reason, rather than only reporting an outcome.
+
+    test_a_failed_memory_probe_reports_not_checked_rather_than_healthy in
+    test_collect.py is the one that fails if the fabrication returns.
+    """
+    partial = snapshot("memory_pressure")
+    for sample in partial["samples"]:
+        sample["swap_used_gb"] = None
+
+    result = {item.rule: item for item in analyze_results(partial)}["memory_pressure"]
+
+    assert result.outcome == "not_checked"
+    assert result.missing_metrics == ("swap_used_gb",)
+    assert result.reason
+
+
 def test_capability_set_is_injected_without_platform_probes() -> None:
     fixture = snapshot("disk_bottleneck")
     absent = {result.rule: result for result in analyze_results(fixture)}
