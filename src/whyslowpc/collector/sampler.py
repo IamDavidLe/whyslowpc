@@ -410,6 +410,7 @@ class Sampler:
         power_mode = "unknown"
         if battery is not None:
             power_mode = "ac" if battery.power_plugged else "battery"
+        cpu_model: str | None = None
         startup = None
         module = _platform_module(errors)
         if module is not None:
@@ -417,9 +418,14 @@ class Sampler:
             platform_power = _try(errors, "power_mode", "unknown", module.power_mode)
             if platform_power != "unknown":
                 power_mode = platform_power
+            platform_cpu = _try(errors, "platform_cpu_model", None, module.cpu_model)
+            if isinstance(platform_cpu, str) and platform_cpu.strip():
+                cpu_model = platform_cpu.strip()
+        if cpu_model is None:
+            cpu_model = _try(errors, "cpu_model", "unknown", platform.processor) or "unknown"
         return {
             "os": _try(errors, "os", "unknown", platform.platform),
-            "cpu_model": _try(errors, "cpu_model", "unknown", platform.processor) or "unknown",
+            "cpu_model": cpu_model,
             "cpu_cores": _try(errors, "cpu_cores", 0, lambda: psutil.cpu_count(logical=True) or 0),
             "ram_gb": round(memory.total / GIB, 3) if memory else 0.0,
             "uptime_days": round(max(0.0, time.time() - boot) / 86400, 3) if boot else 0.0,

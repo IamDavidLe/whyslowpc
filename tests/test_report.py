@@ -3,9 +3,12 @@
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from whyslowpc import cli, report
+from whyslowpc.ai.prompt import build_prompt
+from whyslowpc.ai.redact import compact_summary, safe_cpu_model
 from whyslowpc.analyzer import Finding
 from whyslowpc.core import RuleResult
 
@@ -217,3 +220,64 @@ def test_output_extension_picks_the_format_unless_format_is_explicit(monkeypatch
     assert runner.invoke(cli.app, ["report", "--format", "html",
                                    "--output", str(explicit)]).exit_code == 0
     assert explicit.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Apple M2", "Apple M2"),
+        (
+            "Intel(R) Core(TM) i7-8559U CPU @ 2.70GHz",
+            "Intel(R) Core(TM) i7-8559U CPU @ 2.70GHz",
+        ),
+        ("Mac14,7", "Mac14,7"),
+        (
+            "AMD Ryzen 9 5900X 12-Core Processor with Extended Label Over Sixty Chars",
+            "AMD Ryzen 9 5900X 12-Core Processor with Extended Label Over Sixty Chars",
+        ),
+        ("A" * 95, "A" * 80),
+        (
+            "\x1b[31mIntel(R) Core(TM) i7-8559U\x00\x07\u202e CPU\t@\n2.70GHz\x1b[0m",
+            "Intel(R) Core(TM) i7-8559U CPU @ 2.70GHz",
+        ),
+        ("\x1b[2J\x1b[H", "unknown"),
+        ("/Users/alice/cpu", "unknown"),
+        (r"C:\Users\alice\cpu", "unknown"),
+        ("Intel --token secret", "unknown"),
+        ("<img src=x onerror=alert(1)>", "unknown"),
+        ("", "unknown"),
+        (None, "unknown"),
+        (123, "unknown"),
+    ],
+)
+def test_cpu_model_boundary_contract_agrees_across_all_outputs(
+    raw: object, expected: str,
+) -> None:
+    snapshot = json.loads(json.dumps(SNAPSHOT))
+    snapshot["cpu_model"] = raw
+
+    rendered_json = report.to_json(snapshot, [])
+    rendered_md = report.to_markdown(snapshot, [])
+    rendered_html = report.to_html(snapshot, [])
+    ai_summary = compact_summary(snapshot, [])
+    ai_prompt = build_prompt(snapshot, [])
+
+    assert safe_cpu_model(raw) == expected
+    assert json.loads(rendered_json)["snapshot"]["cpu_model"] == expected
+    assert [line for line in rendered_md.splitlines() if line.startswith("| CPU |")] == [
+        f"| CPU | {expected} |"
+    ]
+    assert f"<tr><th>CPU</th><td>{expected}</td></tr>" in rendered_html
+    assert ai_summary["cpu"]["model"] == expected
+    assert f'"model":"{expected}"' in ai_prompt
+
+    for output in (rendered_json, rendered_md, rendered_html, ai_prompt):
+        for forbidden in ("\x1b", "\x00", "\x07", "\u202e", "/Users/alice", "src=x", "--token"):
+            assert forbidden not in output
+
+
+def test_public_json_preserves_intel_apple_m2_and_hw_model_fallback() -> None:
+    for model in ("Apple M2", "Intel(R) Core(TM) i7-8559U CPU @ 2.70GHz", "Mac14,7"):
+        snapshot = json.loads(json.dumps(SNAPSHOT))
+        snapshot["cpu_model"] = model
+        assert report.payload(snapshot, [])["snapshot"]["cpu_model"] == model

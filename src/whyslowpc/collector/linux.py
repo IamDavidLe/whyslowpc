@@ -36,6 +36,9 @@ def temperature_c() -> float | None:
     return max(readings) if readings else None
 
 
+_CPUINFO_PATH = Path("/proc/cpuinfo")
+
+
 def net_link_mbps() -> float | None:
     speeds = []
     for interface in Path("/sys/class/net").iterdir():
@@ -48,3 +51,16 @@ def net_link_mbps() -> float | None:
         except (OSError, ValueError):
             continue
     return speeds[0] if len(speeds) == 1 else None
+
+
+def cpu_model(cpuinfo_path: Path | None = None) -> str | None:
+    """Return the first model name field from /proc/cpuinfo."""
+    path = _CPUINFO_PATH if cpuinfo_path is None else cpuinfo_path
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip().lower() == "model name":
+            model = " ".join(value.split())
+            if model:
+                return model
+    return None

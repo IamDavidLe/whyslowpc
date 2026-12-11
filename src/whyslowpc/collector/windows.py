@@ -37,3 +37,14 @@ def temperature_c() -> None:
 
 def net_link_mbps() -> None:
     return None
+
+
+def cpu_model() -> str | None:
+    """Return ProcessorNameString from the Windows CentralProcessor registry key."""
+    winreg: Any = importlib.import_module("winreg")
+    key_path = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
+        value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+    if not isinstance(value, str):
+        return None
+    return " ".join(value.replace("\x00", " ").split()) or None
