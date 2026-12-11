@@ -8,7 +8,12 @@ from typer.testing import CliRunner
 
 from whyslowpc.cli import app
 from whyslowpc.collector import Sampler, collect
-from whyslowpc.collector.sampler import _validated_measurements, legacy_snapshot
+from whyslowpc.collector.sampler import (
+    _METRIC_UNITS,
+    _NULLABLE_METRICS,
+    _validated_measurements,
+    legacy_snapshot,
+)
 from whyslowpc.config import Settings, _toml_scalar, load, save
 
 
@@ -134,39 +139,67 @@ def test_measurement_accessors_preserve_unavailable_status(monkeypatch) -> None:
         sampler.latest_measurements["cpu_pct"] = metric  # type: ignore[index]
 
 
-def test_legacy_projection_is_lossy_until_issue_24() -> None:
-    """The remaining compatibility zeros, and the metrics that escaped them.
+def test_legacy_projection_never_turns_a_missing_metric_into_zero() -> None:
+    """Every metric projects its absence as None. No exceptions, by construction.
 
-    #24 has since merged, so the payload can express not_checked and this
-    projection is no longer the only story. cpu_pct left the lossy set when
-    the priming-value bug (#45) was fixed: psutil's first reading in a process
-    is meaningless, so it is not published, and flattening that absence to 0.0
-    reported an idle machine on a busy one.
+    This used to pin the opposite: a list of metrics that still flattened
+    missing to 0.0, kept so the lossy set could not grow unnoticed. #52
+    emptied that set, so the assertion is inverted -- the guard now protects
+    the honest set from shrinking rather than the lossy one from growing.
 
-    net_recv_bps is still flattened. That is a real remaining defect, not a
-    decision, and it is what this test now pins: a reader should see exactly
-    which metrics still turn missing into zero.
+    The arithmetic is the point: a lossy metric is one the reader cannot
+    distinguish from a real measurement of zero, and 0.0 is a perfectly
+    ordinary reading for swap, network throughput or disk busy time.
     """
+    names = sorted(_METRIC_UNITS)
     measurements = _validated_measurements(
-        {"cpu_pct": None, "ram_pct": None, "ram_used_gb": None, "swap_used_gb": None,
-         "disk_busy_pct": None, "net_sent_bps": None, "net_recv_bps": None,
-         "temp_c": None, "cpu_mhz": None, "cpu_mhz_base": None},
-        "2026-12-09T00:00:00+00:00",
+        dict.fromkeys(names), "2026-12-09T00:00:00+00:00",
     )
-    assert not measurements["cpu_pct"].is_available
+    assert not any(measurement.is_available for measurement in measurements.values())
     projected = legacy_snapshot(measurements)
-    assert projected["cpu_pct"] is None, (
-        "an unmeasured CPU must not be published as 0% -- see #45"
+
+    fabricated = {name: value for name, value in projected.items() if value is not None}
+    assert not fabricated, (
+        f"these metrics invented a value for a failed probe: {fabricated}"
     )
-    assert projected["disk_busy_pct"] is None
-    assert projected["cpu_mhz"] is None
-    # Still lossy, and tracked in #52. Listed in full so the set cannot grow
-    # unnoticed and so removing one is a visible change to this assertion.
-    assert projected["net_recv_bps"] == 0.0
-    assert projected["net_sent_bps"] == 0.0
-    assert projected["ram_pct"] == 0.0
-    assert projected["ram_used_gb"] == 0.0
-    assert projected["swap_used_gb"] == 0.0
+
+    # The set-level guard, so a future metric cannot be added outside it and a
+    # future change cannot quietly reintroduce a compatibility zero.
+    assert set(_METRIC_UNITS) - _NULLABLE_METRICS == set(), (
+        "every metric must be nullable; a metric outside _NULLABLE_METRICS "
+        "would have its absence flattened to a fabricated reading"
+    )
+
+
+def test_a_failed_memory_probe_reports_not_checked_rather_than_healthy() -> None:
+    """The defect #52 existed to fix, asserted end to end.
+
+    memory_pressure requires ram_pct and swap_used_gb. While their absence
+    projected to 0.0, a machine whose memory probes had all failed arrived at
+    the rule looking like 0% RAM and no swap: the requirement appeared
+    satisfied, the rule ran, found nothing alarming in the fabricated numbers
+    and returned not_detected -- "no memory pressure", which a reader
+    reasonably takes as healthy.
+
+    Answering a failed probe with reassurance is the single worst thing this
+    tool can do, so this asserts the outcome rather than the projection.
+    """
+    from whyslowpc.analyzer.rules import analyze
+
+    names = ("ram_pct", "ram_used_gb", "swap_used_gb", "net_sent_bps", "net_recv_bps")
+    projected = legacy_snapshot(
+        _validated_measurements(dict.fromkeys(names), "2026-12-10T12:00:00+00:00")
+    )
+    snapshot = {
+        "samples": [dict(projected, t="2026-12-10T12:00:00+00:00", procs=[]),
+                    dict(projected, t="2026-12-10T12:00:02+00:00", procs=[])],
+        "ram_gb": 16.0, "errors": [],
+    }
+    outcomes = {result.rule: result.outcome for result in analyze(snapshot)}
+    assert outcomes["memory_pressure"] == "not_checked", (
+        "a rule that lost its required evidence must say so, never report "
+        "not_detected, which reads as an all-clear"
+    )
 
 
 def test_elapsed_interval_accepts_a_zero_monotonic_origin(monkeypatch) -> None:
