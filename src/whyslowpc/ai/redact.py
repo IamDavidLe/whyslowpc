@@ -15,6 +15,35 @@ _WIN_PATH = re.compile(r"(?i)\b([a-z]:)[\\/][^\s,;]*")
 _UNIX_PATH = re.compile(r"(?<!\w)/(?:[^\s,;]+)")
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
 _FLAG = re.compile(r"\s--?[\w-]+(?:=[^\s,;]+|\s+[^\s,;]+)?")
+_CPU_MODEL_MAX_LEN = 80
+_CPU_MODEL_ANSI = re.compile(
+    r"\x1b\[[0-9;?]*[ -/]*[@-~]"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1b[@-_]"
+    r"|\x9b[0-9;?]*[ -/]*[@-~]"
+)
+_CPU_MODEL_UNSAFE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]"
+)
+_CPU_MODEL_ALLOWED = re.compile(r"[A-Za-z0-9 ._,+@()-]+")
+
+
+def safe_cpu_model(value: object) -> str:
+    """Normalise a collector-supplied CPU model identically for all outputs."""
+    if not isinstance(value, str):
+        return "unknown"
+    cleaned = _CPU_MODEL_ANSI.sub("", value)
+    cleaned = _CPU_MODEL_UNSAFE.sub("", cleaned)
+    label = " ".join(cleaned.split())
+    if (
+        not label
+        or "/" in label
+        or "\\" in label
+        or "--" in label
+        or not _CPU_MODEL_ALLOWED.fullmatch(label)
+    ):
+        return "unknown"
+    return label[:_CPU_MODEL_MAX_LEN].rstrip() or "unknown"
 
 
 def _number(value: Any) -> float | None:
@@ -163,7 +192,7 @@ def compact_summary(
         safe_findings.append(safe_finding)
     summary: dict[str, Any] = {
         "os": _clean_text(snapshot.get("os"), 60),
-        "cpu": {"model": _clean_text(snapshot.get("cpu_model"), 60), "cores": _number(snapshot.get("cpu_cores")), "avg_pct": _average(samples, "cpu_pct")},
+        "cpu": {"model": safe_cpu_model(snapshot.get("cpu_model")), "cores": _number(snapshot.get("cpu_cores")), "avg_pct": _average(samples, "cpu_pct")},
         "ram_gb": _number(snapshot.get("ram_gb")),
         "uptime_days": _number(snapshot.get("uptime_days")),
         "power_mode": snapshot.get("power_mode") if snapshot.get("power_mode") in ("ac", "battery", "battery_saver", "unknown") else "unknown",

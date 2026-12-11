@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from whyslowpc import __version__
-from whyslowpc.ai.redact import compact_summary, rule_evaluation
+from whyslowpc.ai.redact import compact_summary, rule_evaluation, safe_cpu_model
 from whyslowpc.analyzer import Finding, result_payload
 from whyslowpc.core import RuleResult
 
@@ -59,7 +59,7 @@ def _metric_rows(snapshot: dict) -> list[tuple[str, str]]:
         disk_free = "unknown"
     return [
         ("Operating system", str(snapshot.get("os") or "unknown")),
-        ("CPU", str(snapshot.get("cpu_model") or "unknown")),
+        ("CPU", safe_cpu_model(snapshot.get("cpu_model"))),
         ("CPU cores", shown(snapshot.get("cpu_cores"))),
         ("CPU use now", shown(latest.get("cpu_pct"), "%")),
         ("Memory installed", shown(snapshot.get("ram_gb"), " GB", 1)),
@@ -191,7 +191,7 @@ def _public_snapshot(snapshot: dict) -> dict:
 
     return {
         "os": _safe_label(snapshot.get("os"), "unknown"),
-        "cpu_model": _safe_label(snapshot.get("cpu_model"), "unknown"),
+        "cpu_model": safe_cpu_model(snapshot.get("cpu_model")),
         "cpu_cores": snapshot.get("cpu_cores"),
         "ram_gb": snapshot.get("ram_gb"),
         "uptime_days": snapshot.get("uptime_days"),
