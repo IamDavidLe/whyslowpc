@@ -241,6 +241,18 @@ whyslowpc-report.md
 # is both noise and a small disclosure about a contributor's own machine.
 .DS_Store
 
+# The owner's working copy of the UI redesign brief and its mockups, dropped
+# into the checkout to hand to the agents. The binding copy of that material
+# lives in notes/ui-redesign/, which IS tracked; this is the scratch original
+# beside it. Ignoring the scratch copy keeps the same screenshots from being
+# committed twice under two names, and keeps an in-progress brief out of a
+# repository that is meant to publish only settled specifications.
+#
+# Anchored with a trailing slash so it only ever matches a directory, and
+# deliberately NOT a pattern like *-spec/ or *ui-spec*, which would swallow a
+# future tracked specification folder.
+whyslowpc-ui-spec/
+
 # tomville:start (local, generated; managed by tmv)
 /.tomville/*
 !/.tomville/ville.toml
