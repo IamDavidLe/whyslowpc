@@ -86,9 +86,17 @@ def legacy_snapshot(measurements: dict[str, Measurement]) -> dict[str, float | N
 
     An unavailable measurement projects to None. It used to project to 0.0 for
     every metric outside _NULLABLE_METRICS, with the reason that rules could
-    not express ``not_checked`` until #23/#24. Both have merged, so the reason
-    is gone and the cost was real: 0.0 is a valid reading, so a failed probe
-    was indistinguishable from a genuine measurement of nothing.
+    not express ``not_checked`` until #23/#24.
+
+    #23 is what made that reason obsolete: it gave the rule engine the
+    detected / not_detected / not_checked outcomes, so a rule can now say it
+    lacked evidence. #24 is the related work that surfaces those outcomes in
+    the report, CLI, payload and MCP; its issue is still open, and nothing
+    here depends on it, because the cost being removed is paid at the
+    projection and the rule engine, both of which #23 settled.
+
+    The cost was real: 0.0 is a valid reading, so a failed probe was
+    indistinguishable from a genuine measurement of nothing.
 
     memory_pressure showed what that bought. It requires ram_pct and
     swap_used_gb, so a machine whose memory probes all failed arrived with
