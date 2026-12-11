@@ -15,7 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from whyslowpc.ui.model import HealthView
-from whyslowpc.ui.safe import rich_text, safe_name
+from whyslowpc.ui.safe import rich_sentence, rich_text, safe_name
 from whyslowpc.ui.tabs import Selection
 from whyslowpc.ui.theme import STYLE, Gauge, Status, label_for, style_for
 
@@ -298,7 +298,7 @@ def finding_detail(view: HealthView, selected: int = 0) -> RenderableType:
     out.add_column(ratio=1, overflow="fold")
     out.add_row("", Text(title.upper(), style=style_for(status)))
     for field, value in detail:
-        out.add_row(field, rich_text(value, PLAIN))
+        out.add_row(field, rich_sentence(value, PLAIN))
     out.add_row("Source", Text("local diagnostic engine", style=STYLE["muted"]))
     out.add_row("AI", Text("optional, on demand — press 5", style=STYLE["ai"]))
     return out

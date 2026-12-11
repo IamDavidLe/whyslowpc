@@ -11,7 +11,7 @@ import pytest
 from whyslowpc.collector import sampler as sampler_module
 from whyslowpc.ui import render
 from whyslowpc.ui.model import build_view
-from whyslowpc.ui.safe import process_label, safe_name
+from whyslowpc.ui.safe import process_label, safe_name, safe_sentence
 from whyslowpc.ui.theme import PALETTE, Gauge, build_console, color_enabled
 
 
@@ -136,21 +136,24 @@ def test_narrow_stacked_diagnostics_keeps_a_docked_shortcut_footer() -> None:
     asyncio.run(drive())
 
 
-def test_long_diagnostics_label_wraps_instead_of_ending_in_an_ellipsis() -> None:
+def test_diagnostic_detail_keeps_a_long_reason_and_label_without_ellipsis() -> None:
     from dataclasses import replace
 
     from whyslowpc.core import Finding
 
+    reason = "Required measurement power_mode is unavailable on this computer."
     view = replace(
         build_view({"samples": [{"cpu_pct": 1.0, "ram_pct": 1.0}], "errors": []}),
-        detected=(Finding("memory pressure", "warning", "the evidence", "close things"),),
+        detected=(Finding("memory pressure", "warning", reason, "close things"),),
     )
-    console = build_console(force_terminal=False, width=40)
+    console = build_console(force_terminal=False, width=100)
     with console.capture() as captured:
         console.print(render.finding_detail(view))
     text = captured.get()
     assert "Recommendation" in text
+    assert reason in text
     assert "Recommendat…" not in text
+    assert "Required measurement po…" not in text
 
 
 def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:
@@ -192,6 +195,11 @@ def test_process_names_cannot_drive_the_terminal_or_forge_markup() -> None:
     assert "injected" in _plain(render.processes(build_view(
         {"errors": [], "samples": [{"t": "2026-01-01T00:00:00+00:00",
                                     "procs": [{"name": "[red]injected[/red]", "cpu_pct": 1.0}]}]})))
+
+
+def test_sentence_sanitiser_keeps_prose_and_slashes_but_removes_terminal_controls() -> None:
+    raw = "\x1b[31mRequired measurement /sys/power_mode is unavailable.\x1b[0m"
+    assert safe_sentence(raw) == "Required measurement /sys/power_mode is unavailable."
 
 
 def test_process_label_is_an_ordinal() -> None:
