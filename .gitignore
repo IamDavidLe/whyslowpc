@@ -253,6 +253,13 @@ whyslowpc-report.md
 # future tracked specification folder.
 whyslowpc-ui-spec/
 
+# tools/shoot.py's default output. Screenshots of a real machine's dashboard
+# show its process names and measurements, so they are both noise and a small
+# disclosure. The tool exists to be run often; nothing it writes belongs in
+# the repository.
+shots/
+*.svg.png
+
 # tomville:start (local, generated; managed by tmv)
 /.tomville/*
 !/.tomville/ville.toml
