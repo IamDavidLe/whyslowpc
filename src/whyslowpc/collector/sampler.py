@@ -90,9 +90,9 @@ def legacy_snapshot(measurements: dict[str, Measurement]) -> dict[str, float | N
 
     #23 is what made that reason obsolete: it gave the rule engine the
     detected / not_detected / not_checked outcomes, so a rule can now say it
-    lacked evidence. #24 is the related work that surfaces those outcomes in
-    the report, CLI, payload and MCP; its issue is still open, and nothing
-    here depends on it, because the cost being removed is paid at the
+    lacked evidence. #24, the related work that surfaces those outcomes in
+    the report, CLI, payload and MCP, has since shipped too. Nothing here
+    depends on #24 either way: the cost being removed is paid at the
     projection and the rule engine, both of which #23 settled.
 
     The cost was real: 0.0 is a valid reading, so a failed probe was
