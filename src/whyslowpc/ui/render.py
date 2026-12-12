@@ -8,12 +8,14 @@ commands never demand a full-screen terminal.
 
 from __future__ import annotations
 
+from typing import Any
+
 from rich.console import Group, RenderableType
 from rich.table import Table
 from rich.text import Text
 
 from whyslowpc.ui.model import HealthView
-from whyslowpc.ui.safe import rich_text, safe_name
+from whyslowpc.ui.safe import rich_sentence, rich_text, safe_name
 from whyslowpc.ui.tabs import Selection
 from whyslowpc.ui.theme import STYLE, Gauge, Status, label_for, style_for
 
@@ -131,6 +133,35 @@ def limits(view: HealthView) -> RenderableType:
     return Group(title, *body)
 
 
+def history(store: Any, days: int = 7) -> RenderableType:
+    """Render persisted history without mistaking an empty store for health."""
+    title = Text(f"SLOWDOWN HISTORY — LAST {days} DAYS", style=STYLE["heading"])
+    if not getattr(store, "available", False):
+        reason = getattr(store, "unavailable_reason", None) or "unknown reason"
+        return Group(title, Text(f"History is unavailable: {reason}", style=STYLE["warning"]),
+                     Text("Live checks still work.", style=STYLE["muted"]))
+    records = store.minutes(days=days)
+    if not records:
+        return Group(title, Text(
+            "No stored history yet. Keep WhySlowPC running or use watch to collect history.",
+            style=STYLE["muted"],
+        ))
+    rows: list[RenderableType] = [title, Text(f"{len(records)} minute records available.", style=STYLE["muted"])]
+    for label, field, unit in (("CPU", "cpu_pct", "%"), ("RAM", "ram_pct", "%"),
+                               ("SWAP", "swap_used_gb", "G")):
+        values = [getattr(record, field, None) for record in records]
+        points = [value for value in values if isinstance(value, (int, float))]
+        if not points:
+            rows.append(Text(f"{label}: not measured", style=STYLE["muted"]))
+            continue
+        low, high = min(points), max(points)
+        span = high - low
+        spark = "".join("·" if value is None else _SPARK[0 if span < 1 else min(7, int((value - low) / span * 7))]
+                        for value in values)
+        rows.append(Text(f"{label:<5} {spark}  {low:.1f}{unit}–{high:.1f}{unit}", style=STYLE["primary"]))
+    return Group(*rows)
+
+
 def selection(choice: Selection | None) -> RenderableType:
     """What the user has selected, or how to select something."""
     title = Text("SELECTED PROCESS", style=STYLE["heading"])
@@ -220,7 +251,7 @@ def insights(view: HealthView) -> RenderableType:
     for finding in view.detected:
         step += 1
         fix = getattr(finding, "suggested_fix", None) or getattr(finding, "evidence", "")
-        table.add_row(f"{step:02d}", rich_text(str(fix), PLAIN))
+        table.add_row(f"{step:02d}", rich_sentence(fix, PLAIN))
     for rule, reason in view.not_checked[:3]:
         step += 1
         table.add_row(
@@ -262,12 +293,15 @@ def finding_detail(view: HealthView, selected: int = 0) -> RenderableType:
         return Text("Nothing selected.", style=STYLE["muted"])
     selected = max(0, min(selected, len(rows) - 1))
     title, status, detail = rows[selected]
-    out = Table.grid(padding=(0, 1))
-    out.add_column(width=12, style=STYLE["muted"])
+    # ``expand`` gives the ratio column a real width to divide. Without it,
+    # Rich lets the label claim only its intrinsic minimum and wraps
+    # "Recommendation" mid-word on a narrow Diagnostics pane.
+    out = Table.grid(padding=(0, 1), expand=True)
+    out.add_column(width=14, style=STYLE["muted"], overflow="fold")
     out.add_column(ratio=1, overflow="fold")
     out.add_row("", Text(title.upper(), style=style_for(status)))
     for field, value in detail:
-        out.add_row(field, rich_text(value, PLAIN))
+        out.add_row(field, rich_sentence(value, PLAIN))
     out.add_row("Source", Text("local diagnostic engine", style=STYLE["muted"]))
     out.add_row("AI", Text("optional, on demand — press 5", style=STYLE["ai"]))
     return out

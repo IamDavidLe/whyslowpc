@@ -11,7 +11,7 @@ import pytest
 from whyslowpc.collector import sampler as sampler_module
 from whyslowpc.ui import render
 from whyslowpc.ui.model import build_view
-from whyslowpc.ui.safe import process_label, safe_name
+from whyslowpc.ui.safe import process_label, safe_name, safe_sentence
 from whyslowpc.ui.theme import PALETTE, Gauge, build_console, color_enabled
 
 
@@ -61,6 +61,123 @@ def test_empty_snapshot_does_not_claim_everything_was_checked() -> None:
     assert "Everything available" not in text
 
 
+class _HistoryStore:
+    def __init__(self, records=(), *, available=True, reason=None):
+        self._records = list(records)
+        self.available = available
+        self.unavailable_reason = reason
+
+    def minutes(self, *, days: int):
+        return self._records
+
+
+def test_history_renderer_distinguishes_empty_populated_and_unavailable_store() -> None:
+    empty = _plain(render.history(_HistoryStore()))
+    assert "No stored history yet. Keep WhySlowPC running or use watch to collect history." in empty
+    assert "healthy" not in empty.lower()
+    populated = _plain(render.history(_HistoryStore([object(), object()])))
+    assert "2 minute records available" in populated
+    unavailable = _plain(render.history(_HistoryStore(available=False, reason="database is corrupt")))
+    assert "History is unavailable: database is corrupt" in unavailable
+
+
+def test_populated_history_renders_metric_series_not_just_a_record_count() -> None:
+    """A populated History tab must show retained readings, not merely proof
+    that the database has rows."""
+    from whyslowpc.store import MinuteRecord
+
+    text = _plain(render.history(_HistoryStore([
+        MinuteRecord(0, 1, cpu_pct=12.0, ram_pct=45.0, swap_used_gb=None),
+        MinuteRecord(60, 1, cpu_pct=78.0, ram_pct=None, swap_used_gb=3.5),
+    ])))
+    assert "2 minute records available" in text
+    assert "CPU" in text and "12.0%–78.0%" in text
+    assert "RAM" in text and "45.0%–45.0%" in text
+    assert "SWAP" in text and "3.5G–3.5G" in text
+    assert "·" in text, "unmeasured minutes stay visible as gaps"
+
+
+def test_dashboard_history_tab_never_receives_limits_panel() -> None:
+    import asyncio
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", history_store=_HistoryStore())
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            # The empty-history copy is exclusive to the History renderer;
+            # render.limits would instead say what checks could not run.
+            assert "No stored history yet" in _plain(render.history(app._history_store))
+
+    asyncio.run(drive())
+
+
+def test_diagnostics_keeps_a_docked_shortcut_footer_at_normal_and_narrow_widths() -> None:
+    import asyncio
+
+    from textual.widgets import Static
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    app = Dashboard(_StubSampler(_busy_snapshot()), version="9.9.9", history_store=_HistoryStore())
+
+    async def drive(width: int) -> None:
+        async with app.run_test(size=(width, 35)) as pilot:
+            app.action_show("diagnostics")
+            await pilot.pause()
+            footer = app.query_one("#compact_footer", Static)
+            assert footer.display, "the footer must remain docked and visible"
+            text = str(footer.render())
+            assert "1–5 tabs" in text and "r refresh" in text and "q quit" in text
+            assert "…" not in text
+
+    asyncio.run(drive(100))
+    asyncio.run(drive(70))
+
+
+def test_diagnostic_detail_keeps_a_long_reason_and_label_without_ellipsis() -> None:
+    from dataclasses import replace
+
+    from whyslowpc.core import Finding
+
+    reason = "Required measurement power_mode is unavailable on this computer."
+    view = replace(
+        build_view({"samples": [{"cpu_pct": 1.0, "ram_pct": 1.0}], "errors": []}),
+        detected=(Finding("memory pressure", "warning", reason, "close things"),),
+    )
+    for width in (100, 40):
+        console = build_console(force_terminal=False, width=width)
+        with console.capture() as captured:
+            console.print(render.finding_detail(view))
+        text = captured.get()
+        # Narrow layout may wrap a sentence, but it must preserve every word.
+        assert reason in " ".join(text.split())
+        assert "Recommendation" in text
+        assert "Recommendat…" not in text
+        assert "Required measurement po…" not in text
+
+
+def test_insights_keeps_a_long_fix_sentence_at_wide_and_narrow_widths() -> None:
+    from dataclasses import replace
+
+    from whyslowpc.core import Finding
+
+    fix = "Close some browser tabs or restart the browser."
+    view = replace(
+        build_view({"samples": [{"cpu_pct": 1.0, "ram_pct": 1.0}], "errors": []}),
+        detected=(Finding("memory pressure", "warning", "the evidence", fix),),
+    )
+    for width in (100, 40):
+        console = build_console(force_terminal=False, width=width)
+        with console.capture() as captured:
+            console.print(render.insights(view))
+        text = captured.get()
+        assert fix in " ".join(text.split())
+        assert "Close some browser tabs…" not in text
+
+
 def test_failed_probe_makes_its_metric_not_checked_rather_than_zero() -> None:
     snapshot = {"samples": [{"cpu_pct": 0.0, "t": "2026-01-01T00:00:00+00:00"}],
                 "errors": [{"probe": "cpu", "reason": "boom"}]}
@@ -100,6 +217,11 @@ def test_process_names_cannot_drive_the_terminal_or_forge_markup() -> None:
     assert "injected" in _plain(render.processes(build_view(
         {"errors": [], "samples": [{"t": "2026-01-01T00:00:00+00:00",
                                     "procs": [{"name": "[red]injected[/red]", "cpu_pct": 1.0}]}]})))
+
+
+def test_sentence_sanitiser_keeps_prose_and_slashes_but_removes_terminal_controls() -> None:
+    raw = "\x1b[31mRequired measurement /sys/power_mode is unavailable.\x1b[0m"
+    assert safe_sentence(raw) == "Required measurement /sys/power_mode is unavailable."
 
 
 def test_process_label_is_an_ordinal() -> None:

@@ -34,11 +34,16 @@ _PATH_LIKE = re.compile(r"^(/|[A-Za-z]:[\\/]|\\\\)")
 MAX_NAME = 24
 
 
-def safe_name(raw: object, *, max_length: int = MAX_NAME) -> str:
-    """A process name that cannot alter the terminal or exceed its column."""
+def _safe_terminal_text(raw: object) -> str:
+    """Strip terminal controls from untrusted text without changing its meaning."""
     if not isinstance(raw, str) or not raw.strip():
         return "unknown"
-    text = _UNSAFE.sub("", _ANSI.sub("", unicodedata.normalize("NFC", raw))).strip()
+    return _UNSAFE.sub("", _ANSI.sub("", unicodedata.normalize("NFC", raw))).strip() or "unknown"
+
+
+def safe_name(raw: object, *, max_length: int = MAX_NAME) -> str:
+    """A process name that cannot alter the terminal or exceed its column."""
+    text = _safe_terminal_text(raw)
     # A path-like name ("/usr/libexec/foo", "C:\\Users\\mac\\app.exe") would
     # publish a filesystem layout and possibly the account name, so keep only
     # the final component. Applied only when the name really looks like a path,
@@ -50,6 +55,17 @@ def safe_name(raw: object, *, max_length: int = MAX_NAME) -> str:
     return text if len(text) <= max_length else text[: max_length - 1] + "…"
 
 
+def safe_sentence(raw: object) -> str:
+    """Untrusted prose that is terminal-safe but keeps its full meaning.
+
+    Reasons and recommendations are not process names: shortening them to a
+    table-cell width or discarding everything before a slash can change the
+    conclusion the user needs to read. They still must not carry terminal
+    controls or bidirectional overrides into Rich or Textual.
+    """
+    return _safe_terminal_text(raw)
+
+
 def rich_text(raw: object, style: str = "") -> Text:
     """Untrusted text as a Rich Text object, never as a markup string.
 
@@ -58,6 +74,11 @@ def rich_text(raw: object, style: str = "") -> Text:
     verbatim. Every screen uses this for collector-supplied names.
     """
     return Text(safe_name(raw), style=style)
+
+
+def rich_sentence(raw: object, style: str = "") -> Text:
+    """Render collector-supplied prose literally after sentence sanitisation."""
+    return Text(safe_sentence(raw), style=style)
 
 
 def process_label(rank: int) -> str:
