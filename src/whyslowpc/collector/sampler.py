@@ -27,7 +27,6 @@ GIB = 1024 ** 3
 # priming value and is deliberately not published. Without it here,
 # legacy_snapshot flattens the absence to 0.0 and the dashboard reports an
 # idle machine -- which is precisely the failure this project exists to stop.
-_NULLABLE_METRICS = frozenset({"cpu_pct", "disk_busy_pct", "temp_c", "cpu_mhz", "cpu_mhz_base"})
 
 _METRIC_UNITS = {
     "cpu_pct": "percent",
@@ -41,6 +40,11 @@ _METRIC_UNITS = {
     "cpu_mhz": "MHz",
     "cpu_mhz_base": "MHz",
 }
+# Every metric is nullable. An absent measurement stays absent all the way to
+# the rules, which is what lets the engine answer "not checked" instead of
+# guessing. See legacy_snapshot for what the alternative cost.
+_NULLABLE_METRICS = frozenset(_METRIC_UNITS)
+
 _PERCENT_METRICS = frozenset({"cpu_pct", "ram_pct", "disk_busy_pct"})
 
 
@@ -78,17 +82,37 @@ def _validated_measurements(values: dict[str, Any], collected_at: str) -> dict[s
 
 
 def legacy_snapshot(measurements: dict[str, Measurement]) -> dict[str, float | None]:
-    """Project validated metrics to the historic sample dict, lossily until #24."""
-    projected: dict[str, float | None] = {}
-    for name, measurement in measurements.items():
-        if measurement.is_available:
-            projected[name] = measurement.require()
-        elif name in _NULLABLE_METRICS:
-            projected[name] = None
-        else:
-            # Existing rules cannot express ``not_checked`` until #23/#24.
-            projected[name] = 0.0
-    return projected
+    """Project validated metrics to the historic sample dict, losslessly.
+
+    An unavailable measurement projects to None. It used to project to 0.0 for
+    every metric outside _NULLABLE_METRICS, with the reason that rules could
+    not express ``not_checked`` until #23/#24.
+
+    #23 is what made that reason obsolete: it gave the rule engine the
+    detected / not_detected / not_checked outcomes, so a rule can now say it
+    lacked evidence. #24, the related work that surfaces those outcomes in
+    the report, CLI, payload and MCP, has since shipped too. Nothing here
+    depends on #24 either way: the cost being removed is paid at the
+    projection and the rule engine, both of which #23 settled.
+
+    The cost was real: 0.0 is a valid reading, so a failed probe was
+    indistinguishable from a genuine measurement of nothing.
+
+    memory_pressure showed what that bought. It requires ram_pct and
+    swap_used_gb, so a machine whose memory probes all failed arrived with
+    0% RAM and no swap, the requirement looked satisfied, the rule ran, found
+    nothing alarming in the fabricated numbers, and reported not_detected --
+    "no memory pressure", which reads as healthy. A failed probe was being
+    answered with reassurance. It now reports not_checked.
+
+    The same shape applied to net_sent_bps and net_recv_bps, where zero
+    bytes/s is indistinguishable from a quiet network, and to ram_used_gb,
+    which only ever fed a display string.
+    """
+    return {
+        name: measurement.require() if measurement.is_available else None
+        for name, measurement in measurements.items()
+    }
 
 
 def _platform_module(errors: deque[dict[str, str]]) -> Any:
