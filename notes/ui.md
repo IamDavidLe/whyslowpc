@@ -1,5 +1,9 @@
 # UI
 
+See also [`terminal-ui-spec.md`](terminal-ui-spec.md) for the Overview, Processes
+and History view targets. Where that document and this one disagree, this one
+wins: it resolved three conflicts in the source against these rules.
+
 You are implementing the terminal experience for whyslowpc. Follow this specification exactly. Do not change diagnostic rules, collector semantics, payload contracts, privacy policy, or unrelated files unless a change is required to render an existing result safely.
 
 Goal: create a cohesive terminal UX for four commands, in this exact delivery order:
