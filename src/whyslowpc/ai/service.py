@@ -1,4 +1,17 @@
-"""Cost and privacy controls around an explicitly requested AI diagnosis."""
+"""Cost and privacy controls around an explicitly requested AI diagnosis.
+
+Reservations limit spend, not convenience. A failure before any provider
+response is received is refunded because it was not billed. A failure after a
+response may have consumed tokens (including a refusal, empty or unparseable
+response) keeps the reservation. User cancellation and ``KeyboardInterrupt``
+also keep it: an in-flight request may already have been billed. A provider
+that returns a refusal as a normal string is a successful, billed call and is
+cached normally.
+
+Providers currently request complete responses (``stream=False`` where that
+option exists), so partial streaming cannot be represented by this interface.
+Post-response failures are nevertheless treated as potentially billed.
+"""
 
 from __future__ import annotations
 
@@ -38,7 +51,8 @@ def _save(connection: sqlite3.Connection, key: str, value: dict) -> None:
 
 
 def _fingerprint(snapshot: dict, findings: list[dict], provider: Provider, model: str) -> str:
-    summary = compact_summary(snapshot, findings)
+    outcomes = snapshot.get("_rule_outcomes")
+    summary = compact_summary(snapshot, findings, outcomes if isinstance(outcomes, list) else None)
     content = json.dumps([provider.name, model, summary], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -69,7 +83,7 @@ def _reserve_call(connection: sqlite3.Connection, fingerprint: str, daily_cap: i
 
 
 def _refund_call(connection: sqlite3.Connection, today: str) -> None:
-    """Best-effort rollback of a reservation when no provider answer was produced."""
+    """Best-effort rollback of a reservation known not to have been billed."""
     try:
         connection.execute("BEGIN IMMEDIATE")
         quota = _load(connection, "quota")
@@ -117,8 +131,9 @@ def diagnose_once(
                 return cached, True
             try:
                 answer = provider.diagnose(snapshot, findings)
-            except BaseException:
-                _refund_call(connection, today)
+            except ProviderUnavailable as exc:
+                if not exc.billed:
+                    _refund_call(connection, today)
                 raise
             with connection:
                 _save(connection, "cache", {"fingerprint": fingerprint, "answer": answer})

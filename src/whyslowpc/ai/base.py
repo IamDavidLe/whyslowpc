@@ -12,4 +12,13 @@ class Provider(Protocol):
 
 
 class ProviderUnavailable(Exception):
-    """A provider could not be used; callers should show local rule findings."""
+    """A provider could not be used; callers should show local rule findings.
+
+    ``billed`` is true only when a provider returned a response which may have
+    consumed tokens. The service uses it to preserve a daily spending cap when
+    no complete answer can be shown.
+    """
+
+    def __init__(self, message: str, *, billed: bool = False) -> None:
+        super().__init__(message)
+        self.billed = billed

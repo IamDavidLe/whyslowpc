@@ -56,5 +56,5 @@ class OpenAIProvider:
             raise ProviderUnavailable("OpenAI credentials or configuration are unavailable. Showing local findings instead.") from exc
         answer = response.output_text.strip() if isinstance(response.output_text, str) else ""
         if not answer:
-            raise ProviderUnavailable("OpenAI returned no diagnosis. Showing local findings instead.")
+            raise ProviderUnavailable("OpenAI returned no diagnosis. Showing local findings instead.", billed=True)
         return answer
