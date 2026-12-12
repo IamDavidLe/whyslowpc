@@ -11,6 +11,12 @@ cached normally.
 Providers currently request complete responses (``stream=False`` where that
 option exists), so partial streaming cannot be represented by this interface.
 Post-response failures are nevertheless treated as potentially billed.
+
+Claude SDK errors before a response are currently classified as unbilled and
+refunded. A client-side timeout can still have reached the provider and been
+billed; the SDK gives this layer no receipt to distinguish that case. This is
+an explicit provider-contract assumption, not evidence that a timeout was
+free, and must be revisited if billing-status information becomes available.
 """
 
 from __future__ import annotations
