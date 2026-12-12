@@ -379,6 +379,20 @@ def test_keyboard_interrupt_keeps_the_daily_reservation(tmp_path) -> None:
         diagnose_once(FakeProvider(), "test", {"ram_gb": 8}, [], 1, lambda message: None, path)
 
 
+def test_local_provider_error_refunds_the_daily_reservation(tmp_path) -> None:
+    class BrokenProvider(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            raise RuntimeError("local prompt bug")
+
+    path = tmp_path / "state.sqlite3"
+    with pytest.raises(RuntimeError, match="local prompt bug"):
+        diagnose_once(BrokenProvider(), "test", {"samples": []}, [], 1, lambda message: None, path)
+    answer, cached = diagnose_once(FakeProvider(), "test", {"ram_gb": 8}, [], 1,
+                                   lambda message: None, path)
+    assert (answer, cached) == ("Safe diagnosis", False)
+
+
 def test_normal_refusal_string_is_cached_and_keeps_the_daily_reservation(tmp_path) -> None:
     class RefusalProvider(FakeProvider):
         def diagnose(self, snapshot, findings):

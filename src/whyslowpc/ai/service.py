@@ -135,6 +135,13 @@ def diagnose_once(
                 if not exc.billed:
                     _refund_call(connection, today)
                 raise
+            except Exception:
+                # A local error escaped before the provider could return a
+                # response, so this reservation cannot represent billed work.
+                # Do not catch BaseException: cancellation may interrupt an
+                # in-flight request after the provider has billed it.
+                _refund_call(connection, today)
+                raise
             with connection:
                 _save(connection, "cache", {"fingerprint": fingerprint, "answer": answer})
             return answer, False
