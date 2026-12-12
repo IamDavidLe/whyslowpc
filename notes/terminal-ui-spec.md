@@ -8,7 +8,8 @@ The visual language is drawn from `btop`, `htop` and `i7z`: dense bordered
 panels, compact bar-plus-number readouts, colour carrying status, and
 keyboard-first interaction. They are inspiration, not a target to copy. Their
 screenshots are deliberately **not** vendored here — this repository is public,
-and those projects carry their own licences.
+and those projects carry their own licences. Any future asset addition requires
+an explicit licence and attribution review.
 
 ## Three resolved conflicts
 
@@ -18,16 +19,20 @@ the source document has no force where it disagrees.
 
 ### No process termination. Ever.
 
+WhySlowPC must not **terminate, kill, suspend or modify** a process.
+
 The source required `Terminate` behind confirmation, and a "double-confirmed
 termination" in its checklist. **Rejected.** `ui.md` keeps all system access
 read-only and never kills processes; `architecture-rule.md` §10 forbids
 elevated privileges. Read-only is the product's identity, not a setting — the
 dashboard subtitle says so.
 
-The process panel offers `Inspect`, and where the platform supports it, opening
-Activity Monitor or Task Manager. The user acts in a tool that already owns
-that risk. There is no confirmation flow to design, because there is no
-destructive action.
+The process panel offers `Inspect` and explains safe investigation steps, and
+where the platform supports it, hands off to Activity Monitor, Task Manager or
+an equivalent system tool. The user acts in a tool that already owns that risk.
+
+**Do not design a confirmation flow for a destructive action the product does
+not perform.** There is nothing to confirm.
 
 ### No raw PIDs, usernames or paths. In any view.
 
@@ -36,11 +41,14 @@ the user deliberately opens process detail". **Rejected.** `ui.md` forbids raw
 paths, mount names, usernames, command lines and PIDs in *any* screen, report,
 log, prompt or AI context, and states "no raw PID column".
 
-A deliberate user action does not make a disclosure safe: the screen is
-shared, recorded and screenshotted. The inspection panel identifies a process
-by its redacted display name plus its per-scan ordinal — `process #1` — exactly
-as `ui.md` already specifies. This applies to the interactive view, not only
-to exports.
+A raw PID must not appear in the dashboard, in process detail, in exports, in
+**screenshots**, in AI prompts, or in any other public-facing output.
+Deliberate selection does not make PID disclosure safe: the screen is shared,
+recorded and screenshotted.
+
+The inspection panel identifies a process by its redacted display name plus its
+per-scan ordinal — `process #1` — exactly as `ui.md` already specifies.
+Preserve that stable private identity design; do not replace it.
 
 ### Five tabs, not four.
 
@@ -53,13 +61,14 @@ DIAGNOSTICS is the rule engine's own view; folding it into Overview as
 "potential bottlenecks" would mean rebuilding shipped, tested UI, including
 work currently in flight.
 
-Help is reachable by `?` without spending a tab on it.
+**Do not add a Help tab.** Help remains reachable through `?`.
 
 ## Shared rules
 
-- Readable at 100 × 30. Degrade by stacking panels and hiding secondary
-  detail, never by truncating meaning. Prose is not shortened to fit a column
-  — see the sanitiser contract in #67.
+- Readable at 100 × 30. On narrower terminals **preserve meaning**: stack or
+  hide secondary detail where necessary. Never truncate diagnostic prose,
+  recommendations, history values or capability explanations merely to fit the
+  layout. Follow the sanitiser and output-boundary rules from #67.
 - Explicit units everywhere: `%`, `GiB`, `MiB/s`, `ms`, and a local timestamp.
 - Colour is a supporting signal, never the only one. Every warning also carries
   a text label: `WARNING`, `CRITICAL`.
@@ -100,9 +109,10 @@ into unexplained noise.
   active filter and count: `Filter: High CPU · 4 of 167 processes`.
 - **Table** — display name, CPU %, RAM, disk R/W, state, runtime. **No PID
   column, no user column, no command path.**
-- **Selection stability** — values update without the selected row jumping. If
-  the order changes on refresh, selection is preserved by process identity and
-  never by rank. This is a tested invariant (#37); see the reorder test.
+- **Selection stability** — values update without the selected row jumping.
+  Selection is preserved by a stable private identity across reordering and
+  refreshes. **Do not key selection by row position, visible rank or raw PID.**
+  This is a tested invariant (#37); see the reorder test.
 - **Inspection panel** — `Enter` opens it. Plain language: what it is, why it
   is consuming resources, whether it is a known background service, why it was
   flagged. Facts and inference stay visibly separate: `Observed: 91% CPU for
