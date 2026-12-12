@@ -292,6 +292,10 @@ def test_claude_keeps_partial_text_when_output_limit_is_hit(monkeypatch) -> None
     with pytest.raises(ProviderUnavailable, match="no diagnosis") as empty:
         ClaudeProvider("claude-opus-5-5").diagnose({}, [])
     assert empty.value.billed is True
+    fake_anthropic(monkeypatch, stop_reason="unexpected")
+    with pytest.raises(ProviderUnavailable, match="did not finish") as incomplete:
+        ClaudeProvider("claude-opus-5-5").diagnose({}, [])
+    assert incomplete.value.billed is True
 
 
 def test_claude_bare_client_reports_missing_credentials_after_sdk_failure(monkeypatch) -> None:
@@ -470,6 +474,23 @@ def test_openai_uses_responses_api_with_redacted_input(monkeypatch) -> None:
     assert "--token" not in str(calls[0])
 
 
+def test_openai_empty_response_is_marked_as_billed(monkeypatch) -> None:
+    from whyslowpc.ai import openai_provider
+
+    class OpenAI:
+        def __init__(self, **kwargs):
+            self.responses = self
+
+        def create(self, **kwargs):
+            return types.SimpleNamespace(output_text="")
+
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=OpenAI))
+    monkeypatch.setattr(openai_provider, "api_key", lambda name: "test-key")
+    with pytest.raises(ProviderUnavailable, match="no diagnosis") as empty:
+        OpenAIProvider("gpt-5.4-mini").diagnose({}, [])
+    assert empty.value.billed is True
+
+
 def test_ollama_uses_local_http_and_redacted_prompt(monkeypatch) -> None:
     calls = []
 
@@ -515,6 +536,26 @@ def test_ollama_plain_model_does_not_receive_think(monkeypatch) -> None:
     monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(post=post, HTTPStatusError=HTTPStatusError, RequestError=RequestError, TimeoutException=RequestError))
     assert OllamaProvider("plain-model").diagnose(ai_fixture(), []) == "Safe diagnosis"
     assert "think" not in calls[-1][1]["json"]
+
+
+def test_ollama_empty_response_is_marked_as_billed(monkeypatch) -> None:
+    class HTTPStatusError(Exception):
+        pass
+
+    class RequestError(Exception):
+        pass
+
+    def post(url, **kwargs):
+        data = {} if url.endswith("/api/show") else {"response": ""}
+        return types.SimpleNamespace(raise_for_status=lambda: None, json=lambda: data)
+
+    monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(
+        post=post, HTTPStatusError=HTTPStatusError, RequestError=RequestError,
+        TimeoutException=RequestError,
+    ))
+    with pytest.raises(ProviderUnavailable, match="no diagnosis") as empty:
+        OllamaProvider("plain-model").diagnose({}, [])
+    assert empty.value.billed is True
 
 
 def test_ollama_retries_once_without_rejected_think_field(monkeypatch) -> None:
