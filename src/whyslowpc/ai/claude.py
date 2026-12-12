@@ -93,12 +93,12 @@ class ClaudeProvider:
         except anthropic.AnthropicError as exc:
             raise ProviderUnavailable("Claude credentials are unavailable. Showing local findings instead.") from exc
         if response.stop_reason == "refusal":
-            raise ProviderUnavailable("Claude declined the request. Showing local findings instead.")
+            raise ProviderUnavailable("Claude declined the request. Showing local findings instead.", billed=True)
         if response.stop_reason not in ("end_turn", "max_tokens"):
-            raise ProviderUnavailable("Claude did not finish the diagnosis. Showing local findings instead.")
+            raise ProviderUnavailable("Claude did not finish the diagnosis. Showing local findings instead.", billed=True)
         answer = "\n".join(block.text for block in response.content if block.type == "text").strip()
         if not answer:
-            raise ProviderUnavailable("Claude returned no diagnosis. Showing local findings instead.")
+            raise ProviderUnavailable("Claude returned no diagnosis. Showing local findings instead.", billed=True)
         if response.stop_reason == "max_tokens":
             return answer + "\n\n_Note: This diagnosis was cut short at the output limit._"
         return answer
