@@ -17,7 +17,7 @@ from whyslowpc.ai.ollama import OllamaProvider
 from whyslowpc.ai.openai_provider import OpenAIProvider
 from whyslowpc.ai.prompt import SYSTEM_PROMPT, build_prompt
 from whyslowpc.ai.redact import compact_summary
-from whyslowpc.ai.service import diagnose_once
+from whyslowpc.ai.service import _fingerprint, diagnose_once
 
 
 def ai_fixture() -> dict:
@@ -81,6 +81,19 @@ def test_prompt_includes_scrubbed_rule_outcomes_and_observation_duration() -> No
     assert '"not_checked":[{"missing_metrics":["disk_busy_pct"]' in prompt
     assert "/Users/Alice/private" not in prompt
     assert "Alice" not in prompt
+
+
+def test_cache_fingerprint_changes_with_rule_coverage() -> None:
+    """The cache key must include the same coverage the prompt gives the model."""
+    provider = FakeProvider()
+    short = private_snapshot()
+    short["_rule_outcomes"] = [{
+        "rule": "runaway_process", "outcome": "not_checked",
+        "reason": "The scan was too short.", "missing_metrics": ["observation_duration_s"],
+    }]
+    complete = {**short, "_rule_outcomes": [{"rule": "runaway_process", "outcome": "not_detected"}]}
+
+    assert _fingerprint(short, [], provider, "test") != _fingerprint(complete, [], provider, "test")
 
 
 def test_redaction_drops_text_with_spaced_paths() -> None:
@@ -258,8 +271,9 @@ def test_claude_refusal_and_network_error_fall_back(monkeypatch) -> None:
 
     fake_anthropic(monkeypatch, stop_reason="refusal")
     monkeypatch.setattr(claude, "api_key", lambda name: None)
-    with pytest.raises(ProviderUnavailable, match="declined"):
+    with pytest.raises(ProviderUnavailable, match="declined") as refusal:
         ClaudeProvider("claude-opus-5-5").diagnose({}, [])
+    assert refusal.value.billed is True
     # Use the SDK's typed connection error, not generic exception handling.
     fake_anthropic(monkeypatch, error="connection")
     with pytest.raises(ProviderUnavailable, match="unreachable"):
@@ -275,8 +289,9 @@ def test_claude_keeps_partial_text_when_output_limit_is_hit(monkeypatch) -> None
     assert answer.startswith("## Diagnosis")
     assert "cut short" in answer
     fake_anthropic(monkeypatch, stop_reason="max_tokens", text="")
-    with pytest.raises(ProviderUnavailable, match="no diagnosis"):
+    with pytest.raises(ProviderUnavailable, match="no diagnosis") as empty:
         ClaudeProvider("claude-opus-5-5").diagnose({}, [])
+    assert empty.value.billed is True
 
 
 def test_claude_bare_client_reports_missing_credentials_after_sdk_failure(monkeypatch) -> None:
@@ -332,6 +347,49 @@ def test_failed_provider_call_refunds_the_daily_reservation(tmp_path) -> None:
                                    lambda message: None, path)
     assert (answer, cached) == ("Safe diagnosis", False)
     assert succeeding.calls == 1
+
+
+def test_billed_provider_failure_keeps_the_daily_reservation(tmp_path) -> None:
+    class BilledFailure(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            raise ProviderUnavailable("provider declined", billed=True)
+
+    path = tmp_path / "state.sqlite3"
+    with pytest.raises(ProviderUnavailable, match="declined"):
+        diagnose_once(BilledFailure(), "test", {"samples": []}, [], 1, lambda message: None, path)
+    with pytest.raises(ProviderUnavailable, match="cap"):
+        diagnose_once(FakeProvider(), "test", {"ram_gb": 8}, [], 1, lambda message: None, path)
+
+
+def test_keyboard_interrupt_keeps_the_daily_reservation(tmp_path) -> None:
+    class CancelledProvider(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            raise KeyboardInterrupt()
+
+    path = tmp_path / "state.sqlite3"
+    with pytest.raises(KeyboardInterrupt):
+        diagnose_once(CancelledProvider(), "test", {"samples": []}, [], 1, lambda message: None, path)
+    with pytest.raises(ProviderUnavailable, match="cap"):
+        diagnose_once(FakeProvider(), "test", {"ram_gb": 8}, [], 1, lambda message: None, path)
+
+
+def test_normal_refusal_string_is_cached_and_keeps_the_daily_reservation(tmp_path) -> None:
+    class RefusalProvider(FakeProvider):
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            return "I cannot help with that request."
+
+    provider = RefusalProvider()
+    path = tmp_path / "state.sqlite3"
+    first = diagnose_once(provider, "test", {"samples": []}, [], 1, lambda message: None, path)
+    cached = diagnose_once(provider, "test", {"samples": []}, [], 1, lambda message: None, path)
+    assert first == ("I cannot help with that request.", False)
+    assert cached == ("I cannot help with that request.", True)
+    assert provider.calls == 1
+    with pytest.raises(ProviderUnavailable, match="cap"):
+        diagnose_once(provider, "test", {"ram_gb": 8}, [], 1, lambda message: None, path)
 
 
 def test_unavailable_cost_estimate_does_not_block_diagnosis(tmp_path) -> None:

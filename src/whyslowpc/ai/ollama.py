@@ -58,8 +58,8 @@ class OllamaProvider:
         try:
             data = response.json()
         except ValueError as exc:
-            raise ProviderUnavailable("Ollama returned an invalid response. Showing local findings instead.") from exc
+            raise ProviderUnavailable("Ollama returned an invalid response. Showing local findings instead.", billed=True) from exc
         answer = data.get("response", "") if isinstance(data, dict) else ""
         if not isinstance(answer, str) or not answer.strip():
-            raise ProviderUnavailable("Ollama returned no diagnosis. Showing local findings instead.")
+            raise ProviderUnavailable("Ollama returned no diagnosis. Showing local findings instead.", billed=True)
         return answer.strip()
