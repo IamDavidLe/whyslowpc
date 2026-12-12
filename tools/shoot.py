@@ -75,6 +75,37 @@ class Stub:
         return snapshot()
 
 
+class _Record:
+    """One persisted minute, shaped like the real store's record."""
+
+    def __init__(self, cpu_pct: float, ram_pct: float, swap_used_gb: float) -> None:
+        self.cpu_pct = cpu_pct
+        self.ram_pct = ram_pct
+        self.swap_used_gb = swap_used_gb
+
+
+class HistoryStub:
+    """A history store in one of the three states the UI must distinguish.
+
+    The dashboard builds a real HistoryStore when it is handed None, which
+    reads whatever happens to be on the machine running the shot. That made
+    every state render the same picture and the state name in the filename a
+    lie. Each state is now constructed explicitly.
+    """
+
+    def __init__(self, state: str) -> None:
+        self.state = state
+        self.available = state != "unavailable"
+        self.unavailable_reason = (
+            "the history database could not be opened" if state == "unavailable" else None
+        )
+
+    def minutes(self, days: int = 7) -> list[_Record]:
+        if self.state != "populated":
+            return []
+        return [_Record(cpu, 67.8 + cpu / 8, 1.4 + cpu / 24) for cpu in CURVE]
+
+
 def analyze(snap: dict):
     from whyslowpc.analyzer import analyze_results
     from whyslowpc.collector.capabilities import detect_capabilities
@@ -84,7 +115,8 @@ def analyze(snap: dict):
 async def _shoot(tab: str, width: int, height: int, state: str, out: Path) -> Path:
     from whyslowpc.ui.dashboard import Dashboard
 
-    app = Dashboard(Stub(), version="0.1.0", analyze=analyze)
+    app = Dashboard(Stub(), version="0.1.0", analyze=analyze,
+                    history_store=HistoryStub(state))
     async with app.run_test(size=(width, height)) as pilot:
         await pilot.pause()
         if hasattr(app, "action_show"):
