@@ -84,6 +84,13 @@ class Dashboard(App[None]):
     Screen.narrow #proc_right {{ width: 100%; height: auto; }}
     Screen.narrow #diag_left {{ width: 100%; height: auto; }}
     Screen.narrow #diag_right {{ width: 100%; height: auto; }}
+    Screen.narrow #diagnostics_split {{ layout: vertical; }}
+    /* Textual's Footer only reduces margins in compact mode; it still renders
+       every long binding label and clips navigation at both normal and narrow
+       widths. This concise, context-aware footer is the single docked
+       inventory of real keys instead. */
+    #compact_footer {{ background: {BACKGROUND}; color: {PRIMARY}; dock: bottom; height: 1; }}
+    Footer {{ display: none; }}
     #proc_left {{ width: 55%; height: 1fr; }}
     #proc_right {{ width: 1fr; height: 1fr; }}
     #diag_left {{ width: 38%; height: 1fr; }}
@@ -97,7 +104,7 @@ class Dashboard(App[None]):
        onto the footer. It is the last child of a Vertical instead, with the
        log taking the remaining space. */
     #question {{ border: round {AI}; background: {BACKGROUND}; height: 3; }}
-    Footer {{ background: {BACKGROUND}; color: {PRIMARY}; }}
+    Footer {{ background: {BACKGROUND}; color: {PRIMARY}; dock: bottom; }}
     """
 
     # Only keys that are actually implemented appear here; notes/ui.md requires
@@ -121,12 +128,17 @@ class Dashboard(App[None]):
         version: str = "0.1.0",
         analyze: Any = None,
         ask: AskHandler | None = None,
+        history_store: Any = None,
     ) -> None:
         super().__init__()
         self._sampler = sampler
         self._version = version
         self._analyze = analyze
         self._ask = ask
+        if history_store is None:
+            from whyslowpc.store import HistoryStore
+            history_store = HistoryStore()
+        self._history_store = history_store
         self._view: HealthView | None = None
         self._selection: Selection | None = None
         self._selected_key: str | None = None
@@ -159,11 +171,12 @@ class Dashboard(App[None]):
                     yield DataTable(id="proc_table", cursor_type="row", zebra_stripes=False)
                 with VerticalScroll(id="proc_right"):
                     yield Static(id="proc_detail", classes="panel")
-            with TabPane(TABS[2].label, id="diagnostics"), Horizontal():
+            with TabPane(TABS[2].label, id="diagnostics"), Horizontal(id="diagnostics_split"):
                 with VerticalScroll(id="diag_left"):
                     yield Static(id="diag_list", classes="panel")
                 with VerticalScroll(id="diag_right"):
                     yield Static(id="diag_detail", classes="panel")
+                    yield Static(id="diag_limits", classes="panel")
             with TabPane(TABS[3].label, id="history"), VerticalScroll():
                 yield Static(id="history_body", classes="panel")
             with TabPane(TABS[4].label, id="ask"), Vertical():
@@ -174,6 +187,7 @@ class Dashboard(App[None]):
                 with VerticalScroll(id="ask_scroll"):
                     yield Static(id="ask_log")
                 yield Input(placeholder="Ask about this process…", id="question")
+        yield Static(id="compact_footer")
         yield Footer(id="footer")
 
     def on_mount(self) -> None:
@@ -207,10 +221,11 @@ class Dashboard(App[None]):
     def _apply_width(self) -> None:
         narrow = self.size.width < self.NARROW_COLUMNS
         self.screen.set_class(narrow, "narrow")
-        # Compact mode preserves every key while dropping verbose labels; that
-        # is preferable to clipping a label and falsely implying a shortcut
-        # disappeared at narrow widths.
-        self.query_one("#footer", Footer).compact = narrow
+        # The dashboard uses its own concise, context-aware footer. Textual
+        # compact mode only squeezes its full labels together, which clips
+        # words and falsely advertises incomplete shortcuts.
+        self.query_one("#footer", Footer).compact = False
+        self._paint_compact_footer()
 
     def refresh_view(self) -> None:
         """Redraw from the sampler's existing buffer. Never probes."""
@@ -231,14 +246,26 @@ class Dashboard(App[None]):
         self.query_one("#insights", Static).update(render.insights(view))
         self.query_one("#diag_list", Static).update(
             render.findings_list(view, self._finding))
-        self.query_one("#diag_detail", Static).update(
-            render.finding_detail(view, self._finding))
-        self.query_one("#history_body", Static).update(render.limits(view))
+        self.query_one("#diag_detail", Static).update(render.finding_detail(view, self._finding))
+        self.query_one("#diag_limits", Static).update(render.limits(view))
+        self.query_one("#history_body", Static).update(render.history(self._history_store))
         self.query_one("#proc_detail", Static).update(render.process_detail(
             self._selection, exited=self._selection_exited))
         self._paint_table(view)
         self.query_one("#ask_selection", Static).update(render.selection(self._selection))
         self.query_one("#ask_log", Static).update(render.conversation(self._turns))
+        self._paint_compact_footer()
+
+    def _paint_compact_footer(self) -> None:
+        """Show every relevant narrow-screen shortcut without clipping words."""
+        active = self.query_one("#tabs", TabbedContent).active
+        hints = ["1–5 tabs"]
+        if active == "diagnostics":
+            hints.append("↑↓ findings")
+        elif active == "processes":
+            hints.extend(("c/m sort", "/ search"))
+        hints.extend(("r refresh", "q quit", "^p palette"))
+        self.query_one("#compact_footer", Static).update(" · ".join(hints))
 
     def _paint_table(self, view: HealthView) -> None:
         """Rebuild the process table without retargeting a selected process.
@@ -296,6 +323,7 @@ class Dashboard(App[None]):
 
     def action_show(self, tab_id: str) -> None:
         self.query_one("#tabs", TabbedContent).active = tab_id
+        self._paint_compact_footer()
 
     def action_sort_cpu(self) -> None:
         self._process_sort = "cpu_pct"
