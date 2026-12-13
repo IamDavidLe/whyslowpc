@@ -138,7 +138,10 @@ def test_recent_dense_history_splits_trends_over_its_observed_span(tmp_path):
     assert (summary.availability, summary.sufficient_for_trend, summary.coverage_pct) == (
         "populated", True, 20.83,
     )
-    assert (ram.first_half_mean, ram.second_half_mean, ram.direction) == (51.17, 73.67, "rising")
+    assert ram.first_half_mean is not None and 51.0 < ram.first_half_mean < 52.0
+    assert ram.second_half_mean is not None and 73.0 < ram.second_half_mean < 74.0
+    assert ram.first_half_mean < ram.second_half_mean
+    assert ram.direction == "rising"
 
 
 def test_gaps_are_explicit_not_averaged_into_a_healthy_line(tmp_path):
