@@ -9,12 +9,13 @@ from datetime import datetime, timezone
 import pytest
 
 from whyslowpc.ai.history_summary import (
+    _METRIC_UNITS,
     MIN_RECORDS_FOR_TREND,
     HistorySummary,
     summarize_history,
 )
 from whyslowpc.core.evidence import Finding
-from whyslowpc.store import MINUTE, HistoryStore, UnavailableCode
+from whyslowpc.store import METRICS, MINUTE, HistoryStore, UnavailableCode
 
 NOW = 1_800_000_000  # 2027-01-15T08:00:00Z; fixed, never the host clock.
 
@@ -120,6 +121,26 @@ def test_recovery_is_a_falling_direction_with_both_halves_visible(tmp_path):
     assert (cpu.first_half_mean, cpu.second_half_mean, cpu.direction) == (90.0, 20.0, "falling")
 
 
+def test_recent_dense_history_splits_trends_over_its_observed_span(tmp_path):
+    """A sufficient recent run still supports a direction in a wider range."""
+    start = NOW - 300 * MINUTE
+    rows = [
+        (start + index * MINUTE, {"ram_pct": 40.0 + 0.15 * index}, [])
+        for index in range(300)
+    ]
+    store = _store(tmp_path, rows)
+    try:
+        summary = _summary(store, "last_24_hours")
+    finally:
+        store.close()
+
+    ram = _metric(summary, "ram_pct")
+    assert (summary.availability, summary.sufficient_for_trend, summary.coverage_pct) == (
+        "populated", True, 20.83,
+    )
+    assert (ram.first_half_mean, ram.second_half_mean, ram.direction) == (51.17, 73.67, "rising")
+
+
 def test_gaps_are_explicit_not_averaged_into_a_healthy_line(tmp_path):
     start = NOW - 6 * 60 * MINUTE
     rows = [
@@ -202,8 +223,8 @@ def test_unavailable_history_uses_only_the_fixed_store_code(tmp_path, code: Unav
 
 
 def test_serialized_summary_excludes_hostile_paths_and_non_allowlisted_episode_data(tmp_path):
-    secret_path = tmp_path / "alice@example.test" / "private\\history.sqlite3"
-    secret_path.parent.mkdir()
+    secret_path = tmp_path / "alice@example.test" / "history.sqlite3"
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
     store = HistoryStore(secret_path, clock=lambda: NOW)
     safe = Finding("memory_pressure", "critical", "ignored", "ignored")
     hostile = Finding("/Users/alice@example.test/process-name", "warning", "ignored", "ignored")
@@ -230,10 +251,16 @@ def test_recorded_episodes_use_the_rule_allowlist_not_storage_text(tmp_path):
         for index in range(60)
     ], findings_at={30: [safe, hostile]}))
     try:
-        serialized = json.dumps(asdict(_summary(store)), sort_keys=True)
+        summary = _summary(store)
+        serialized = json.dumps(asdict(summary), sort_keys=True)
     finally:
         store.close()
 
     assert "memory_pressure" in serialized
+    assert summary.unclassified_episodes == 1
     for forbidden in ("/", "\\", "@", "alice", "example", "process-name", "minute_utc"):
         assert forbidden not in serialized
+
+
+def test_metric_units_cover_every_retained_metric() -> None:
+    assert set(_METRIC_UNITS) == set(METRICS)

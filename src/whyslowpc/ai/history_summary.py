@@ -101,6 +101,8 @@ class HistorySummary:
     range_label: RangeLabel
     range_minutes: int
     record_count: int
+    # One stored row represents one observed minute. Keep both names because
+    # callers need a count and a duration with explicit minute units.
     observed_minutes: int
     coverage_pct: float
     oldest_record_minutes_ago: int | None
@@ -113,6 +115,7 @@ class HistorySummary:
     insufficiency_reason: InsufficiencyReason | None
     metrics: tuple[MetricTrend, ...]
     episodes: tuple[EpisodeSummary, ...]
+    unclassified_episodes: int
     never_measured: tuple[MetricId, ...]
     episode_coverage: EpisodeCoverage
 
@@ -126,6 +129,7 @@ def summarize_history(
     completed minute buckets, so the currently open bucket is excluded.
     """
     range_minutes = _RANGE_MINUTES[range_label]
+    range_days = max(1, math.ceil(range_minutes / (24 * 60)))
     end = int(now) // MINUTE * MINUTE
     start = end - range_minutes * MINUTE
     if not store.available:
@@ -138,7 +142,7 @@ def summarize_history(
             insufficiency_reason="history_unavailable",
         )
 
-    all_records = store.minutes(days=store.retention_days, now=now)
+    all_records = store.minutes(days=range_days, now=now)
     if not store.available:
         return _summary(
             availability="unavailable",
@@ -163,14 +167,14 @@ def summarize_history(
         )
 
     records.sort(key=lambda record: record.minute_utc)
-    trends = tuple(_metric_trend(metric, records, start, end) for metric in METRICS)
+    trends = tuple(_metric_trend(metric, records) for metric in METRICS)
     never_measured = tuple(trend.metric for trend in trends if trend.state == "not_measured")
     record_count = len(records)
     coverage_pct = _percent(record_count, range_minutes)
     spanned_minutes = max(0, (records[-1].minute_utc - records[0].minute_utc) // MINUTE)
     enough, insufficiency = _sufficient(record_count, spanned_minutes, coverage_pct)
     availability: Availability = "populated" if enough else "sparse"
-    episodes = _episodes(store, start=start, end=end, now=now)
+    episodes, unclassified_episodes = _episodes(store, days=range_days, start=start, end=end, now=now)
     if not store.available:
         return _summary(
             availability="unavailable",
@@ -198,6 +202,7 @@ def summarize_history(
         insufficiency_reason=insufficiency,
         metrics=trends,
         episodes=episodes,
+        unclassified_episodes=unclassified_episodes,
         never_measured=never_measured,
         # Store only fires. It retains neither a past rule evaluation matrix
         # nor the rules that were not checked, so absence is never all-clear.
@@ -233,19 +238,22 @@ def _summary(
         insufficiency_reason=insufficiency_reason,
         metrics=trends,
         episodes=(),
+        unclassified_episodes=0,
         never_measured=tuple(trend.metric for trend in trends),
         episode_coverage="recorded_findings_only",
     )
 
 
-def _metric_trend(
-    metric: str, records: list[MinuteRecord], start: int, end: int,
-) -> MetricTrend:
+def _metric_trend(metric: str, records: list[MinuteRecord]) -> MetricTrend:
     metric_id = cast(MetricId, metric)
     values = [value for record in records if (value := _number(getattr(record, metric))) is not None]
     if not values:
         return _unmeasured_trend(metric_id)
-    midpoint = start + (end - start) // 2
+    # Split the observed span, not the requested range. A user can have enough
+    # dense recent history to establish a direction even when it occupies only
+    # one half of a wider requested window; coverage and gaps preserve that
+    # limitation separately.
+    midpoint = records[0].minute_utc + (records[-1].minute_utc - records[0].minute_utc) / 2
     first = [value for record in records if record.minute_utc < midpoint
              if (value := _number(getattr(record, metric))) is not None]
     second = [value for record in records if record.minute_utc >= midpoint
@@ -283,17 +291,21 @@ def _unmeasured_trend(metric: MetricId) -> MetricTrend:
     )
 
 
-def _episodes(store: HistoryStore, *, start: int, end: int, now: float) -> tuple[EpisodeSummary, ...]:
+def _episodes(
+    store: HistoryStore, *, days: int, start: int, end: int, now: float,
+) -> tuple[tuple[EpisodeSummary, ...], int]:
     summaries: list[EpisodeSummary] = []
-    for episode in store.episodes(days=store.retention_days, now=now):
+    unclassified = 0
+    for episode in store.episodes(days=days, now=now):
         if episode.end_utc < start or episode.start_utc >= end:
             continue
         rule = _rule_id(episode.cause)
         severity = _severity(episode.severity)
         if rule is None or severity is None:
+            unclassified += 1
             continue
         summaries.append(_episode_summary(episode, rule, severity, now))
-    return tuple(summaries)
+    return tuple(summaries), unclassified
 
 
 def _episode_summary(
