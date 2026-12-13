@@ -20,7 +20,7 @@ this file to do it, which is a visible change to a shared contract.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from whyslowpc.ui.safe import process_label, safe_name
 
@@ -99,6 +99,10 @@ class AskRequest:
 
     question: str
     about: Selection | None = None
+    # A fixed period is the only retained-history selector an ASK request can
+    # carry. The handler reopens the local store itself; no raw row, path, PID
+    # or process field can be smuggled through this UI contract.
+    history_range: Literal["last_24_hours"] | None = None
 
 
 def tab_for_key(key: str) -> str | None:

@@ -109,10 +109,11 @@ def diagnose_once(
     daily_cap: int,
     show_estimate: Callable[[str], None],
     path: Path | None = None,
+    fingerprint: str | None = None,
 ) -> tuple[str, bool]:
     """Return (Markdown answer, cache hit), enforcing the daily call limit."""
     path = path or state_path()
-    fingerprint = _fingerprint(snapshot, findings, provider, model)
+    fingerprint = fingerprint or _fingerprint(snapshot, findings, provider, model)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path, timeout=10.0)) as connection:

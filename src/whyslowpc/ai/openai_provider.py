@@ -2,7 +2,7 @@
 
 from .base import ProviderUnavailable
 from .credentials import api_key
-from .prompt import SYSTEM_PROMPT, build_prompt
+from .prompt import prompts
 
 
 class OpenAIProvider:
@@ -26,7 +26,8 @@ class OpenAIProvider:
         # A text-length estimate is intentionally labeled as approximate.
         if self.model != "gpt-5.4-mini":
             return float("nan")
-        chars = len(SYSTEM_PROMPT) + len(build_prompt(snapshot, findings))
+        system, user = prompts(snapshot, findings)
+        chars = len(system) + len(user)
         return ((chars / 4) * 0.75 + 700 * 4.5) / 1_000_000
 
     def diagnose(self, snapshot: dict, findings: list[dict]) -> str:
@@ -35,11 +36,12 @@ class OpenAIProvider:
         except ImportError as exc:
             raise ProviderUnavailable("OpenAI support is not installed. Install whyslowpc[openai].") from exc
 
+        system, user = prompts(snapshot, findings)
         try:
             response = self._client().responses.create(
                 model=self.model,
-                instructions=SYSTEM_PROMPT,
-                input=build_prompt(snapshot, findings),
+                instructions=system,
+                input=user,
                 max_output_tokens=4096,
             )
         except ProviderUnavailable:

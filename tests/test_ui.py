@@ -540,6 +540,45 @@ def test_a_failing_ai_handler_does_not_take_the_dashboard_down() -> None:
     asyncio.run(drive())
 
 
+def test_history_ai_requires_disclosure_and_explicit_send_not_refresh() -> None:
+    """Opening, rendering, and refreshing History must never call a provider."""
+    import asyncio
+
+    from textual.widgets import TabbedContent
+
+    from whyslowpc.ui.dashboard import Dashboard
+
+    calls: list[object] = []
+
+    def history_handler(request):
+        calls.append(request)
+        return "History analysis: observations only"
+
+    app = Dashboard(
+        _StubSampler(_busy_snapshot()), version="9.9.9",
+        ask_history=history_handler,
+        history_disclosure=lambda: "This sends a summary of your stored history to Claude.",
+    )
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_show("history")
+            app.refresh_view()
+            assert calls == []
+            app.action_ask_history()
+            assert app.query_one("#tabs", TabbedContent).active == "ask"
+            assert calls == []
+            app._answer("Has memory pressure been getting worse?")
+            assert calls == []
+            assert "This sends a summary" in app._turns[-1][1]
+            app._send_history()
+            assert len(calls) == 1
+            assert calls[0].history_range == "last_24_hours"
+
+    asyncio.run(drive())
+
+
 def test_selecting_a_process_that_has_gone_returns_none() -> None:
     """A process can exit between a click and the next redraw."""
     import asyncio

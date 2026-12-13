@@ -24,7 +24,7 @@ from typing import Any, ClassVar
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import DataTable, Footer, Input, Static, TabbedContent, TabPane
+from textual.widgets import Button, DataTable, Footer, Input, Static, TabbedContent, TabPane
 
 from whyslowpc.ui import render
 from whyslowpc.ui.model import HealthView, build_view
@@ -38,6 +38,7 @@ UI_REFRESH_S = 2.0
 #: beyond the AskRequest it is handed. Absent, the ASK tab says so plainly
 #: rather than inventing an answer.
 AskHandler = Callable[[AskRequest], str]
+HistoryDisclosure = Callable[[], str | None]
 
 
 class Dashboard(App[None]):
@@ -100,6 +101,7 @@ class Dashboard(App[None]):
     DataTable > .datatable--header {{ background: {BACKGROUND}; color: {MUTED}; }}
     #ask_scroll {{ height: 1fr; }}
     #ask_log {{ height: auto; }}
+    #history_consent {{ display: none; height: auto; }}
     /* Not docked: docking lifts it out of the pane's flow and collapses it
        onto the footer. It is the last child of a Vertical instead, with the
        log taking the remaining space. */
@@ -119,6 +121,7 @@ class Dashboard(App[None]):
         ("c", "sort_cpu", "Sort CPU"),
         ("m", "sort_memory", "Sort memory"),
         ("slash", "search_processes", "Search"),
+        ("a", "ask_history", "Ask history"),
         ("q", "quit", "Quit"),
     ]
 
@@ -128,6 +131,8 @@ class Dashboard(App[None]):
         version: str = "0.1.0",
         analyze: Any = None,
         ask: AskHandler | None = None,
+        ask_history: AskHandler | None = None,
+        history_disclosure: HistoryDisclosure | None = None,
         history_store: Any = None,
     ) -> None:
         super().__init__()
@@ -135,6 +140,8 @@ class Dashboard(App[None]):
         self._version = version
         self._analyze = analyze
         self._ask = ask
+        self._ask_history = ask_history
+        self._history_disclosure = history_disclosure
         if history_store is None:
             from whyslowpc.store import HistoryStore
             history_store = HistoryStore()
@@ -146,6 +153,8 @@ class Dashboard(App[None]):
         self._process_sort = "cpu_pct"
         self._process_search = ""
         self._turns: tuple[tuple[str, str], ...] = ()
+        self._history_range: str | None = None
+        self._pending_history_question: str | None = None
         #: Which finding the Diagnostics tab has open. An index, not an
         #: object: the view is rebuilt every two seconds, so holding a
         #: finding would pin a stale copy on screen.
@@ -187,6 +196,9 @@ class Dashboard(App[None]):
                 with VerticalScroll(id="ask_scroll"):
                     yield Static(id="ask_log")
                 yield Input(placeholder="Ask about this process…", id="question")
+                with Horizontal(id="history_consent"):
+                    yield Button("Send summary", id="history_send")
+                    yield Button("Cancel", id="history_cancel")
         yield Static(id="compact_footer")
         yield Footer(id="footer")
 
@@ -252,7 +264,7 @@ class Dashboard(App[None]):
         self.query_one("#proc_detail", Static).update(render.process_detail(
             self._selection, exited=self._selection_exited))
         self._paint_table(view)
-        self.query_one("#ask_selection", Static).update(render.selection(self._selection))
+        self.query_one("#ask_selection", Static).update(self._ask_context())
         self.query_one("#ask_log", Static).update(render.conversation(self._turns))
         self._paint_compact_footer()
 
@@ -264,6 +276,8 @@ class Dashboard(App[None]):
             hints.append("↑↓ findings")
         elif active == "processes":
             hints.extend(("c/m sort", "/ search"))
+        elif active == "history":
+            hints.append("a ask last 24h")
         hints.extend(("r refresh", "q quit", "^p palette"))
         self.query_one("#compact_footer", Static).update(" · ".join(hints))
 
@@ -319,6 +333,15 @@ class Dashboard(App[None]):
         self.query_one("#question", Input).value = ""
         self._answer(question)
 
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "history_send":
+            self._send_history()
+        elif event.button.id == "history_cancel":
+            self._pending_history_question = None
+            self._set_history_confirmation(False)
+            self._turns = (*self._turns, ("ai", "History request cancelled. Nothing was sent anywhere."))
+            self._paint()
+
     # -- actions ----------------------------------------------------------
 
     def action_show(self, tab_id: str) -> None:
@@ -356,6 +379,17 @@ class Dashboard(App[None]):
 
     def action_refresh_now(self) -> None:
         self.refresh_view()
+
+    def action_ask_history(self) -> None:
+        """Route an explicit History action into ASK; it never sends by itself."""
+        if self.query_one("#tabs", TabbedContent).active != "history":
+            return
+        self._history_range = "last_24_hours"
+        self._pending_history_question = None
+        self._set_history_confirmation(False)
+        self.action_show("ask")
+        self.query_one("#question", Input).placeholder = "Ask AI about the last 24 hours…"
+        self._paint()
 
     # -- helpers, also the test surface -----------------------------------
 
@@ -397,6 +431,17 @@ class Dashboard(App[None]):
         and shows the local evidence instead. It never guesses an answer.
         """
         self._turns = (*self._turns, ("you", question))
+        if self._history_range is not None:
+            disclosure = self._history_disclosure() if self._history_disclosure else None
+            if self._ask_history is None or disclosure is None:
+                self._turns = (*self._turns, ("ai", "AI analysis is not enabled, so nothing was sent anywhere."))
+                self._paint()
+                return
+            self._pending_history_question = question
+            self._turns = (*self._turns, ("ai", disclosure + "\n\nSelect Send summary to continue, or Cancel."))
+            self._set_history_confirmation(True)
+            self._paint()
+            return
         request = AskRequest(question=question, about=self._selection)
         if self._ask is None:
             reply = (
@@ -416,16 +461,49 @@ class Dashboard(App[None]):
         self._turns = (*self._turns, ("ai", reply))
         self._paint()
 
+    def _send_history(self) -> None:
+        question = self._pending_history_question
+        if question is None or self._history_range is None or self._ask_history is None:
+            return
+        self._pending_history_question = None
+        self._set_history_confirmation(False)
+        try:
+            reply = self._ask_history(AskRequest(question=question, history_range="last_24_hours"))
+        except Exception as exc:  # noqa: BLE001
+            reply = f"The AI request failed, so there is no answer: {exc}"
+        self._turns = (*self._turns, ("ai", reply))
+        self._paint()
 
-def run_dashboard(version: str = "0.1.0", ask: AskHandler | None = None) -> None:
+    def _set_history_confirmation(self, visible: bool) -> None:
+        self.query_one("#history_consent", Horizontal).display = visible
+
+    def _ask_context(self) -> Any:
+        if self._history_range == "last_24_hours":
+            return "Ask AI about the last 24 hours. Your question is sent only after you review and confirm the summary disclosure."
+        return render.selection(self._selection)
+
+
+def run_dashboard(
+    version: str = "0.1.0", ask: AskHandler | None = None,
+    ask_history: AskHandler | None = None, history_disclosure: HistoryDisclosure | None = None,
+) -> None:
     """Entry point. Starts the sampler, guarantees it is stopped on exit."""
+    from whyslowpc.ai.history import history_disclosure as default_history_disclosure
+    from whyslowpc.ai.history import make_history_handler
     from whyslowpc.analyzer.rules import analyze
     from whyslowpc.collector.sampler import Sampler
+    from whyslowpc.store import HistoryStore
 
     sampler = Sampler(interval_s=2.0)
     sampler.start()
     try:
-        Dashboard(sampler, version=version, analyze=analyze, ask=ask).run()
+        with HistoryStore() as history_store:
+            Dashboard(
+                sampler, version=version, analyze=analyze, ask=ask,
+                ask_history=ask_history or make_history_handler(history_store),
+                history_disclosure=history_disclosure or default_history_disclosure,
+                history_store=history_store,
+            ).run()
     except KeyboardInterrupt:  # pragma: no cover - Textual handles this itself
         pass
     finally:

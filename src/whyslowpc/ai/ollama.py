@@ -1,7 +1,7 @@
 """Local Ollama provider, with no cloud request or API key."""
 
 from .base import ProviderUnavailable
-from .prompt import SYSTEM_PROMPT, build_prompt
+from .prompt import prompts
 
 
 class OllamaProvider:
@@ -30,7 +30,8 @@ class OllamaProvider:
             import httpx
         except ImportError as exc:
             raise ProviderUnavailable("Ollama support is not installed. Install whyslowpc[ollama].") from exc
-        payload = {"model": self.model, "system": SYSTEM_PROMPT, "prompt": build_prompt(snapshot, findings), "stream": False, "options": {"num_predict": 512}}
+        system, prompt = prompts(snapshot, findings)
+        payload = {"model": self.model, "system": system, "prompt": prompt, "stream": False, "options": {"num_predict": 512}}
         if self._needs_thinking_override(httpx):
             payload["think"] = False
         try:

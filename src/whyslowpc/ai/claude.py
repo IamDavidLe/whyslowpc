@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .base import ProviderUnavailable
 from .credentials import api_key
-from .prompt import SYSTEM_PROMPT, build_prompt
+from .prompt import prompts
 
 MAX_TOKENS = 4096
 ESTIMATED_ANSWER_TOKENS = 700
@@ -34,11 +34,12 @@ class ClaudeProvider:
         except ImportError as exc:
             raise ProviderUnavailable("Claude support is not installed. Install whyslowpc[claude].") from exc
 
+        system, user = prompts(snapshot, findings)
         try:
             count = self._client().messages.count_tokens(
                 model=self.model,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": build_prompt(snapshot, findings)}],
+                system=system,
+                messages=[{"role": "user", "content": user}],
             )
         except anthropic.NotFoundError as exc:
             raise ProviderUnavailable(f"Claude model {self.model} was not found.") from exc
@@ -63,6 +64,7 @@ class ClaudeProvider:
         return float("nan")
 
     def diagnose(self, snapshot: dict, findings: list[dict]) -> str:
+        system, user = prompts(snapshot, findings)
         try:
             import anthropic
         except ImportError as exc:
@@ -73,8 +75,8 @@ class ClaudeProvider:
                 model=self.model,
                 max_tokens=MAX_TOKENS,
                 output_config={"effort": "low"},
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": build_prompt(snapshot, findings)}],
+                system=system,
+                messages=[{"role": "user", "content": user}],
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
