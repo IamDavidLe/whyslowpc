@@ -138,8 +138,18 @@ def summarize_history(
             insufficiency_reason="history_unavailable",
         )
 
+    all_records = store.minutes(days=store.retention_days, now=now)
+    if not store.available:
+        return _summary(
+            availability="unavailable",
+            unavailable_reason=store.unavailable_code,
+            range_label=range_label,
+            range_minutes=range_minutes,
+            retention_days=store.retention_days,
+            insufficiency_reason="history_unavailable",
+        )
     records = [
-        record for record in store.minutes(days=store.retention_days, now=now)
+        record for record in all_records
         if start <= record.minute_utc < end
     ]
     if not records:
@@ -161,6 +171,15 @@ def summarize_history(
     enough, insufficiency = _sufficient(record_count, spanned_minutes, coverage_pct)
     availability: Availability = "populated" if enough else "sparse"
     episodes = _episodes(store, start=start, end=end, now=now)
+    if not store.available:
+        return _summary(
+            availability="unavailable",
+            unavailable_reason=store.unavailable_code,
+            range_label=range_label,
+            range_minutes=range_minutes,
+            retention_days=store.retention_days,
+            insufficiency_reason="history_unavailable",
+        )
     return HistorySummary(
         availability=availability,
         unavailable_reason=None,

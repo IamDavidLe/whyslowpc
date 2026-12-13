@@ -219,3 +219,21 @@ def test_serialized_summary_excludes_hostile_paths_and_non_allowlisted_episode_d
     for forbidden in ("/", "\\", "@", "alice", "example", "private", "process-name", "cannot be read"):
         assert forbidden not in serialized
     assert "database_could_not_be_read" in serialized
+
+
+def test_recorded_episodes_use_the_rule_allowlist_not_storage_text(tmp_path):
+    secret = "/Users/alice@example.test/process-name"
+    safe = Finding("memory_pressure", "critical", "ignored", "ignored")
+    hostile = Finding(secret, "warning", "ignored", "ignored")
+    store = _store(tmp_path, _hour_rows([
+        {"cpu_pct": 95.0, "ram_pct": 97.0} if index == 30 else {"cpu_pct": 20.0}
+        for index in range(60)
+    ], findings_at={30: [safe, hostile]}))
+    try:
+        serialized = json.dumps(asdict(_summary(store)), sort_keys=True)
+    finally:
+        store.close()
+
+    assert "memory_pressure" in serialized
+    for forbidden in ("/", "\\", "@", "alice", "example", "process-name", "minute_utc"):
+        assert forbidden not in serialized
