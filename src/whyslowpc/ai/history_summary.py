@@ -88,6 +88,7 @@ class EpisodeSummary:
     cause: RuleId
     severity: Severity
     started_minutes_ago: int
+    start_is_lower_bound: bool
     ended_minutes_ago: int
     minutes: int
     peak_cpu_pct: float | None
@@ -174,7 +175,10 @@ def summarize_history(
     spanned_minutes = max(0, (records[-1].minute_utc - records[0].minute_utc) // MINUTE)
     enough, insufficiency = _sufficient(record_count, spanned_minutes, coverage_pct)
     availability: Availability = "populated" if enough else "sparse"
-    episodes, unclassified_episodes = _episodes(store, days=range_days, start=start, end=end, now=now)
+    retained_start = end - store.retention_days * 24 * 60 * MINUTE
+    episodes, unclassified_episodes = _episodes(
+        store, start=start, end=end, retained_start=retained_start, now=now,
+    )
     if not store.available:
         return _summary(
             availability="unavailable",
@@ -292,11 +296,15 @@ def _unmeasured_trend(metric: MetricId) -> MetricTrend:
 
 
 def _episodes(
-    store: HistoryStore, *, days: int, start: int, end: int, now: float,
+    store: HistoryStore, *, start: int, end: int, retained_start: int, now: float,
 ) -> tuple[tuple[EpisodeSummary, ...], int]:
     summaries: list[EpisodeSummary] = []
     unclassified = 0
-    for episode in store.episodes(days=days, now=now):
+    # Episodes need the whole retained window: a selected range can overlap a
+    # run that began earlier, and clipping the query would invent a later
+    # start. Minute records stay range-bounded above because they are much
+    # more numerous and only feed aggregate trend calculations.
+    for episode in store.episodes(days=store.retention_days, now=now):
         if episode.end_utc < start or episode.start_utc >= end:
             continue
         rule = _rule_id(episode.cause)
@@ -304,17 +312,21 @@ def _episodes(
         if rule is None or severity is None:
             unclassified += 1
             continue
-        summaries.append(_episode_summary(episode, rule, severity, now))
+        summaries.append(_episode_summary(
+            episode, rule, severity, now,
+            start_is_lower_bound=episode.start_utc <= retained_start,
+        ))
     return tuple(summaries), unclassified
 
 
 def _episode_summary(
-    episode: Episode, cause: RuleId, severity: Severity, now: float,
+    episode: Episode, cause: RuleId, severity: Severity, now: float, *, start_is_lower_bound: bool,
 ) -> EpisodeSummary:
     return EpisodeSummary(
         cause=cause,
         severity=severity,
         started_minutes_ago=_minutes_ago(now, episode.start_utc),
+        start_is_lower_bound=start_is_lower_bound,
         ended_minutes_ago=_minutes_ago(now, episode.end_utc),
         minutes=episode.minutes,
         peak_cpu_pct=_number(episode.peak_cpu_pct),

@@ -28,8 +28,10 @@ def _snapshot(epoch: int, **metrics: float) -> dict:
     return {"samples": [{"t": _stamp(epoch), **metrics}]}
 
 
-def _store(tmp_path, rows: list[tuple[int, dict[str, float], list[Finding]]]) -> HistoryStore:
-    store = HistoryStore(tmp_path / "history.sqlite3", clock=lambda: NOW)
+def _store(
+    tmp_path, rows: list[tuple[int, dict[str, float], list[Finding]]], *, retention_days: int = 7,
+) -> HistoryStore:
+    store = HistoryStore(tmp_path / "history.sqlite3", retention_days=retention_days, clock=lambda: NOW)
     for stamp, metrics, findings in rows:
         store.record(_snapshot(stamp, **metrics), findings)
     store.flush(now=NOW)
@@ -263,6 +265,63 @@ def test_recorded_episodes_use_the_rule_allowlist_not_storage_text(tmp_path):
     assert summary.unclassified_episodes == 1
     for forbidden in ("/", "\\", "@", "alice", "example", "process-name", "minute_utc"):
         assert forbidden not in serialized
+
+
+def test_unknown_only_episode_stays_visible_as_unclassified_not_calm_history(tmp_path):
+    unknown_cause = "gpu_saturation"
+    unknown = Finding(unknown_cause, "critical", "ignored", "ignored")
+    store = _store(tmp_path, _hour_rows([
+        {"cpu_pct": 20.0} for _ in range(60)
+    ], findings_at={30: [unknown]}))
+    try:
+        summary = _summary(store)
+        serialized = json.dumps(asdict(summary), sort_keys=True)
+    finally:
+        store.close()
+
+    assert summary.availability == "populated"
+    assert summary.episodes == ()
+    assert summary.unclassified_episodes == 1
+    assert summary.episode_coverage == "recorded_findings_only"
+    assert summary.coverage_pct == 100.0
+    assert unknown_cause not in serialized
+
+
+def test_overlapping_episode_keeps_its_true_start_across_selected_ranges(tmp_path):
+    finding = Finding("memory_pressure", "critical", "ignored", "ignored")
+    start = NOW - 40 * 60 * MINUTE
+    rows = [
+        (start + index * MINUTE, {"cpu_pct": 95.0, "ram_pct": 97.0}, [finding])
+        for index in range(40 * 60)
+    ]
+    store = _store(tmp_path, rows)
+    try:
+        hour = _summary(store, "last_hour")
+        week = _summary(store, "last_7_days")
+    finally:
+        store.close()
+
+    assert hour.episodes[0].started_minutes_ago == 40 * 60
+    assert week.episodes[0].started_minutes_ago == 40 * 60
+    assert not hour.episodes[0].start_is_lower_bound
+    assert not week.episodes[0].start_is_lower_bound
+
+
+def test_episode_at_retention_edge_marks_its_start_as_a_lower_bound(tmp_path):
+    finding = Finding("memory_pressure", "critical", "ignored", "ignored")
+    start = NOW - 24 * 60 * MINUTE
+    rows = [
+        (start + index * 2 * MINUTE, {"cpu_pct": 95.0, "ram_pct": 97.0}, [finding])
+        for index in range(12 * 60)
+    ]
+    store = _store(tmp_path, rows, retention_days=1)
+    try:
+        summary = _summary(store, "last_24_hours")
+    finally:
+        store.close()
+
+    assert summary.episodes[0].started_minutes_ago == 24 * 60
+    assert summary.episodes[0].start_is_lower_bound
 
 
 def test_metric_units_cover_every_retained_metric() -> None:
