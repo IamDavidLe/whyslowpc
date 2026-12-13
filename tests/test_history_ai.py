@@ -62,9 +62,24 @@ def test_history_fingerprint_covers_every_prompt_evidence_dimension(tmp_path):
         assert base != history.history_fingerprint("fake", "test", replace(summary, gaps=(Gap(10, 2),)), "why?")
         assert base != history.history_fingerprint("fake", "test", replace(summary, availability="sparse"), "why?")
         assert base != history.history_fingerprint("fake", "test", replace(summary, unclassified_episodes=1), "why?")
+        assert base != history.history_fingerprint("fake", "test", replace(summary, record_count=59), "why?")
         assert base != history.history_fingerprint("fake", "test", summary, "what changed?")
     finally:
         store.close()
+
+
+def test_history_system_prompt_preserves_evidence_boundaries():
+    """Pin the constraints that keep a history answer from overstating evidence."""
+    for required in (
+        "no episode was recorded",
+        "episode_coverage",
+        "start_is_lower_bound",
+        "not_measured",
+        "first_half_mean",
+        "sufficient_for_trend",
+        "Never recommend ending, suspending, or modifying a process",
+    ):
+        assert required in history.HISTORY_SYSTEM_PROMPT
 
 
 def test_history_disclosure_names_external_provider_before_send(monkeypatch):
