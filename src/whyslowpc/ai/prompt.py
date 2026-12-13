@@ -33,3 +33,18 @@ def build_prompt(snapshot: dict, findings: list[dict]) -> str:
     return instruction + "PC metrics and local rule findings:\n" + json.dumps(
         summary, ensure_ascii=True, sort_keys=True, separators=(",", ":")
     )
+
+
+def prompts(snapshot: dict, findings: list[dict]) -> tuple[str, str]:
+    """Return an explicitly supplied safe prompt, or the live diagnosis default.
+
+    Only the local history action constructs the two private keys. They are
+    never collector fields and the history fingerprint is supplied separately
+    to the reservation layer, so this is a transport seam rather than another
+    data contract.
+    """
+    system = snapshot.get("_ai_system_prompt")
+    user = snapshot.get("_ai_user_prompt")
+    if isinstance(system, str) and isinstance(user, str):
+        return system, user
+    return SYSTEM_PROMPT, build_prompt(snapshot, findings)
