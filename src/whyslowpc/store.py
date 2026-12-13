@@ -41,7 +41,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 #: Bumped whenever the physical schema changes. Stored in SQLite's own
 #: ``user_version`` pragma, which costs no table and no query.
@@ -54,6 +54,14 @@ _PRUNE_INTERVAL_S = 3600.0
 #: The metrics kept per minute. Order is the column order; adding one is a
 #: schema change and needs a SCHEMA_VERSION bump plus a migration step.
 METRICS = ("cpu_pct", "ram_pct", "disk_busy_pct", "swap_used_gb", "temp_c")
+
+UnavailableCode = Literal[
+    "database_could_not_be_opened",
+    "database_could_not_be_prepared",
+    "database_could_not_be_read",
+    "database_could_not_be_written",
+    "database_schema_is_newer_than_this_build",
+]
 
 _COLUMNS = "".join(f", {name}_sum REAL NOT NULL DEFAULT 0, {name}_n INTEGER NOT NULL DEFAULT 0"
                    for name in METRICS)
@@ -145,6 +153,7 @@ class HistoryStore:
         self._clock = clock
         self._connection: sqlite3.Connection | None = None
         self._reason: str | None = None
+        self._unavailable_code: UnavailableCode | None = None
         self._pending: dict[int, dict[str, Any]] = {}
         self._last_prune = 0.0
         self._open()
@@ -161,7 +170,12 @@ class HistoryStore:
         """One sentence for the user, or None when the store is working."""
         return self._reason
 
-    def _disable(self, reason: str) -> None:
+    @property
+    def unavailable_code(self) -> UnavailableCode | None:
+        """A safe, stable reason category for summaries and provider payloads."""
+        return self._unavailable_code
+
+    def _disable(self, reason: str, unavailable_code: UnavailableCode) -> None:
         """Turn history off for the rest of the run, and say so exactly once."""
         if self._connection is not None:
             with suppress(sqlite3.Error):
@@ -169,6 +183,7 @@ class HistoryStore:
             self._connection = None
         if self._reason is None:
             self._reason = reason
+            self._unavailable_code = unavailable_code
             print(f"whyslowpc: history is off for this run ({reason}). "
                   "Live diagnostics are unaffected.", file=sys.stderr)
 
@@ -179,7 +194,8 @@ class HistoryStore:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             connection = sqlite3.connect(self.path, timeout=10.0, isolation_level=None)
         except (OSError, sqlite3.Error) as exc:
-            self._disable(f"{self.path} could not be opened: {_reason(exc)}")
+            self._disable(f"{self.path} could not be opened: {_reason(exc)}",
+                          "database_could_not_be_opened")
             return
         self._connection = connection
         try:
@@ -190,11 +206,13 @@ class HistoryStore:
                 # that release still needs, so leave it completely alone.
                 self._disable(
                     f"the history database is schema v{version}, newer than the "
-                    f"v{SCHEMA_VERSION} this build understands")
+                    f"v{SCHEMA_VERSION} this build understands",
+                    "database_schema_is_newer_than_this_build")
                 return
             self._migrate(connection, version)
         except (OSError, sqlite3.Error) as exc:
-            self._disable(f"the history database could not be prepared: {_reason(exc)}")
+            self._disable(f"the history database could not be prepared: {_reason(exc)}",
+                          "database_could_not_be_prepared")
             return
         self.prune()
 
@@ -283,7 +301,8 @@ class HistoryStore:
                             "count = count + excluded.count",
                             (minute, cause, severity, count))
         except (OSError, sqlite3.Error) as exc:
-            self._disable(f"the history database could not be written: {_reason(exc)}")
+            self._disable(f"the history database could not be written: {_reason(exc)}",
+                          "database_could_not_be_written")
             return
         self.prune(now=now)
 
@@ -306,7 +325,8 @@ class HistoryStore:
                     "DELETE FROM minute WHERE minute_utc < ?", (cutoff,)).rowcount
                 connection.execute("DELETE FROM finding WHERE minute_utc < ?", (cutoff,))
         except (OSError, sqlite3.Error) as exc:
-            self._disable(f"the history database could not be pruned: {_reason(exc)}")
+            self._disable(f"the history database could not be pruned: {_reason(exc)}",
+                          "database_could_not_be_written")
             return 0
         return max(0, deleted)
 
@@ -327,7 +347,8 @@ class HistoryStore:
                 f"SELECT minute_utc, samples, {averages} FROM minute "
                 "WHERE minute_utc >= ? ORDER BY minute_utc", (cutoff,)).fetchall()
         except (OSError, sqlite3.Error) as exc:
-            self._disable(f"the history database could not be read: {_reason(exc)}")
+            self._disable(f"the history database could not be read: {_reason(exc)}",
+                          "database_could_not_be_read")
             return []
         return [MinuteRecord(*row) for row in rows]
 
@@ -345,7 +366,8 @@ class HistoryStore:
                 "SELECT minute_utc, cause, severity, count FROM finding "
                 "WHERE minute_utc >= ? ORDER BY minute_utc", (cutoff,)).fetchall()
         except (OSError, sqlite3.Error) as exc:
-            self._disable(f"the history database could not be read: {_reason(exc)}")
+            self._disable(f"the history database could not be read: {_reason(exc)}",
+                          "database_could_not_be_read")
             return {}
         grouped: dict[int, list[FindingCount]] = {}
         for minute, cause, severity, count in rows:
