@@ -38,7 +38,7 @@ HISTORY_SYSTEM_PROMPT = (
     "history and stop rather than diagnosing a long-term trend. Keep the response concise Markdown."
 )
 
-EXTERNAL_DISCLOSURE = """This sends a summary of your stored history to {provider}.
+EXTERNAL_DISCLOSURE = """**This sends a summary of your stored history to {provider}.**
 What leaves this computer: the time range you selected; how many minute records exist and what fraction of the range they cover; the age of the oldest and newest record and any gaps; the minimum, maximum, mean and first-half/second-half mean of CPU, RAM and swap; which metrics were never measured; and the rule name, severity, duration and peak CPU/RAM of each recorded episode.
 What never leaves this computer: the history database itself, individual samples, process names, PIDs, usernames, file paths, mount names, drive labels, timestamps, error text, and anything you have typed outside your question.
 This is aggregate numbers only. Your question is sent as you wrote it."""

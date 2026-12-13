@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from whyslowpc.ai import history
 from whyslowpc.ai.history_summary import Gap, summarize_history
+from whyslowpc.ai.service import diagnose_once
 from whyslowpc.core.evidence import Finding
 from whyslowpc.store import MINUTE, HistoryStore
 from whyslowpc.ui.tabs import AskRequest
@@ -71,7 +72,7 @@ def test_history_disclosure_names_external_provider_before_send(monkeypatch):
     monkeypatch.setitem(sys.modules, "whyslowpc.config", types.SimpleNamespace(load=lambda: settings))
     disclosure = history.history_disclosure()
     assert disclosure is not None
-    assert disclosure.startswith("This sends a summary of your stored history to Claude.")
+    assert disclosure.startswith("**This sends a summary of your stored history to Claude.**")
     assert "What never leaves this computer" in disclosure
 
 
@@ -104,3 +105,29 @@ def test_history_handler_uses_existing_reservation_path_and_custom_fingerprint(m
     assert seen["snapshot"]["_ai_system_prompt"] == history.HISTORY_SYSTEM_PROMPT
     assert "history_summary" in seen["snapshot"]["_ai_user_prompt"]
     assert isinstance(seen["fingerprint"], str)
+
+
+def test_history_uses_the_existing_single_cache_slot_deliberately(tmp_path):
+    class Provider:
+        name = "fake"
+
+        def __init__(self):
+            self.calls = 0
+
+        def estimate_cost(self, snapshot, findings):
+            return 0.0
+
+        def diagnose(self, snapshot, findings):
+            self.calls += 1
+            return f"answer {self.calls}"
+
+    provider = Provider()
+    state = tmp_path / "state.sqlite3"
+    diagnose_once(provider, "test", {}, [], 4, lambda _message: None, state, fingerprint="live")
+    diagnose_once(provider, "test", {}, [], 4, lambda _message: None, state, fingerprint="history")
+    cached, hit = diagnose_once(provider, "test", {}, [], 4, lambda _message: None, state, fingerprint="history")
+    live, live_hit = diagnose_once(provider, "test", {}, [], 4, lambda _message: None, state, fingerprint="live")
+
+    assert (cached, hit) == ("answer 2", True)
+    assert (live, live_hit) == ("answer 3", False)
+    assert provider.calls == 3
