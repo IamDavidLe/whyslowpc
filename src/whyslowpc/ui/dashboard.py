@@ -202,7 +202,7 @@ class Dashboard(App[None]):
         table.add_column("RAM", width=8)
         self._apply_width()
         self.refresh_view()
-        self.set_interval(UI_REFRESH_S, self.refresh_view)
+        self.set_interval(UI_REFRESH_S, self._refresh_on_timer)
 
     #: Below this width the side-by-side panels stack. Section 7.2 names 80
     #: columns as the narrow breakpoint.
@@ -226,6 +226,12 @@ class Dashboard(App[None]):
         # words and falsely advertises incomplete shortcuts.
         self.query_one("#footer", Footer).compact = False
         self._paint_compact_footer()
+
+    def _refresh_on_timer(self) -> None:
+        """Skip ticks during shutdown: Textual removes the widgets before it
+        stops this timer, so a late tick would have nothing to paint."""
+        if self.is_running:
+            self.refresh_view()
 
     def refresh_view(self) -> None:
         """Redraw from the sampler's existing buffer. Never probes."""

@@ -580,6 +580,33 @@ def test_every_tab_in_the_registry_exists_in_the_dashboard() -> None:
     asyncio.run(drive())
 
 
+def test_refresh_timer_firing_during_shutdown_does_not_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Textual removes the widgets before it stops the app's timers, so a slow
+    shutdown can tick the refresh with nothing left to paint. This holds that
+    window open instead of waiting for a slow machine to hit it."""
+    import asyncio
+
+    from whyslowpc.ui import dashboard
+
+    monkeypatch.setattr(dashboard, "UI_REFRESH_S", 0.01)
+
+    class SlowShutdown(dashboard.Dashboard):
+        async def _close_all(self) -> None:
+            await super()._close_all()
+            await asyncio.sleep(0.1)
+
+    app = SlowShutdown(_StubSampler(_busy_snapshot()), version="9.9.9",
+                       history_store=_HistoryStore())
+
+    async def drive() -> None:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+
+    asyncio.run(drive())  # run_test re-raises anything the timer raised
+
+
 def test_every_probe_the_view_model_watches_is_one_the_collector_really_emits() -> None:
     """A mapping key that matches no probe name silently disables the check.
 
