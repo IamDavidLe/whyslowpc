@@ -35,31 +35,45 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One Python version on a pull request, the full matrix on main and nightly.
+  # One job, so one runner: 3.13 alone on a pull request, all four Python
+  # versions in sequence on main and nightly.
   #
-  # A platform problem does not usually depend on the Python version, so one
-  # job is the platform signal and four queued jobs per pull request bought
-  # nothing while making the contention worse. The other three versions are
-  # covered on main and nightly.
+  # This was a matrix of four jobs, each needing its own macOS runner. GitHub
+  # cancels a job that no runner has picked up after about 15 minutes, and
+  # every red run on main had some jobs cancelled that way while at least one
+  # other got a runner. The checks take about a minute per version, so doing
+  # them in turn on one runner keeps the coverage and needs a quarter of the
+  # scarce resource. If no runner is available at all, this still goes red.
   #
-  # timeout-minutes is honest about what it can do: it bounds a job that has
-  # STARTED, since the clock begins when a runner is assigned. It cannot
-  # shorten a queue wait. The queue relief comes from four jobs becoming one
-  # and from the cancellation above.
+  # timeout-minutes bounds a job that has STARTED. It does not affect the
+  # queue wait, so raising it would not help with those cancellations.
   #
   # Standard runners only. Larger runners would spend money to paper over a
-  # queue problem that costs nothing to wait out, on coverage that is
-  # deliberately not blocking.
+  # queue problem, on coverage that is deliberately not blocking.
   macos:
-    name: macos (${{ matrix.python-version }})
+    name: macos
     runs-on: macos-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/checks
+      - name: Checks (3.13)
+        uses: ./.github/actions/checks
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: '3.13'
+      # !cancelled() so a failure on one version does not hide the others.
+      # The job still fails if any version does.
+      - name: Checks (3.12)
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/checks
+        with:
+          python-version: '3.12'
+      - name: Checks (3.11)
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/checks
+        with:
+          python-version: '3.11'
+      - name: Checks (3.10)
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        uses: ./.github/actions/checks
+        with:
+          python-version: '3.10'
