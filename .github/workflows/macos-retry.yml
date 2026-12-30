@@ -1,0 +1,46 @@
+# Re-run macos-advisory when GitHub had no macOS runner to give it.
+#
+# GitHub cancels a job that no runner has picked up after about 15 minutes and
+# marks the run failed, although none of the project's code ran. This asks
+# again, up to three attempts in total. A run where any job failed for another
+# reason is left alone, so a real failure is never retried into a pass.
+name: macos-retry
+
+on:
+  workflow_run:
+    workflows: [macos-advisory]
+    types: [completed]
+
+permissions:
+  actions: write # re-run the workflow
+  checks: read # read why each job failed
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run if no runner was available
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          if [ -z "$jobs" ]; then
+            echo "No failed jobs found; not re-running."
+            exit 0
+          fi
+
+          for job in $jobs; do
+            reasons=$(gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message')
+            if ! grep -q "not acquired by Runner" <<< "$reasons"; then
+              echo "Job $job did not fail for lack of a runner; not re-running."
+              exit 0
+            fi
+          done
+
+          echo "No runner was available; re-running."
+          gh run rerun "$RUN_ID" --failed
